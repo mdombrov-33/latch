@@ -1,0 +1,27 @@
+{
+  "feature": "F004",
+  "run_id": "F004-c9ef31440772",
+  "at": "2026-12-13T21:27:32+00:00",
+  "spec_sha256": "8775aed43d7b5babf0e9eb1692fb41cb5b7c4238614a94158c6fb16c05911196",
+  "git_head_before_commit": "39997ecd5e802a3d66d081508fe2cfdfbbdabe3b",
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f004_domain.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.2,
+      "log_sha256": "e63cc819321353720d2dfce30b7713f36e2ef91eaeb0b8ff34693881d20c1d20"
+    }
+  ],
+  "passing": true
+}
