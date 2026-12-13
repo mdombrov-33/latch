@@ -4,14 +4,13 @@
   "records": {
     "F001": {
       "status": "passing",
-      "evidence": "harness/evidence/F001-3fd537ce6245.json",
-      "verified_at": "2026-12-13T21:10:53+00:00"
+      "evidence": "harness/evidence/F001-f028fb579594.json",
+      "verified_at": "2026-12-13T20:58:53+00:00"
     },
     "F002": {
-      "status": "pending",
-      "reopened_at": "2026-12-13T21:10:50+00:00",
-      "reason": "Verify the initial feature in isolation for its first commit",
-      "previous_evidence": null
+      "status": "passing",
+      "evidence": "harness/evidence/F002-79bfce8d025f.json",
+      "verified_at": "2026-12-13T21:13:35+00:00"
     },
     "F003": {
       "status": "pending"

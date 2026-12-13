@@ -1,0 +1,27 @@
+{
+  "feature": "F002",
+  "run_id": "F002-ea90b56ee0d4",
+  "at": "2026-12-13T21:02:04+00:00",
+  "spec_sha256": "14525946eca33f9f49630517bb875fd22f2f1d6446f7d6749639c13fae878c82",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f002_postgres.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 1,
+      "seconds": 1.404,
+      "log_sha256": "1ab8eeda5fd3cc7df1034e3c67fa072a17bb144aed4e8702f8a48b43c5673263"
+    }
+  ],
+  "passing": false
+}

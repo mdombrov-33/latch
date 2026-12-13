@@ -1,4 +1,5 @@
 /.local/
+/.env
 /harness/.lock
 .venv/
 __pycache__/

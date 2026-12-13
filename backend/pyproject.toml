@@ -16,6 +16,7 @@ build-backend = "uv_build"
 dev = [
     "httpx2>=2.18.1",
     "mypy",
+    "psycopg[binary]>=3.3.10",
     "pytest",
     "ruff",
 ]

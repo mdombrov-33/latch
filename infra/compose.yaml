@@ -1,0 +1,27 @@
+name: latch-local
+
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    profiles: [local-db]
+    env_file:
+      - path: ../.local/postgres.env
+        required: false
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/bootstrap.sql:/opt/latch/bootstrap.sql:ro
+    networks: [database]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+networks:
+  database:
+    driver: bridge
+
+volumes:
+  postgres-data:

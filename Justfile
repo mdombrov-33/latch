@@ -25,3 +25,15 @@ self-test:
     @python3 -m unittest discover -s scripts/tests -v
 design:
     @python3 scripts/export_design.py
+
+bootstrap:
+    python3 scripts/bootstrap_postgres.py
+    cd backend && uv sync --locked
+up: bootstrap
+    sh scripts/local_postgres.sh up
+down:
+    sh scripts/local_postgres.sh down
+smoke:
+    cd backend && uv run --locked python ../scripts/pytest_gate.py tests/test_f002_postgres.py -k own_database
+test:
+    cd backend && uv run --locked python ../scripts/pytest_gate.py tests

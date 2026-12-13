@@ -1,6 +1,6 @@
 # Verified backend versions
 
-F001 was verified on macOS arm64 with CPython 3.12.12 and uv 0.13.13. The project targets the Python 3.12 minor series. Linux runtime verification remains pending.
+F001 was verified on macOS arm64 with CPython 3.12.12 and uv 0.13.13. The project targets the Python 3.12 minor series. The F002 backend regression run also exercised F001 on Linux arm64 with CPython 3.12.16 and uv 0.13.13.
 
 | Component | Version | Role |
 |---|---|---|
@@ -13,3 +13,5 @@ F001 was verified on macOS arm64 with CPython 3.12.12 and uv 0.13.13. The projec
 | mypy | 2.4.1 | Strict type checks |
 
 `backend/uv.lock` records the resolved dependency graph. Run `just verify F001` at the repository root to check the lockfile and exercise the HTTP endpoints, lint, formatting, and type checks.
+
+F002 resolves psycopg and psycopg-binary 3.3.10 for the database tests. The official PostgreSQL 17.12 Bookworm image was pulled and its binary executed on Linux arm64 and amd64. The live database test suite ran on Linux arm64.
