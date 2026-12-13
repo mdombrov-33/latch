@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "active": null,
+  "records": {
+    "F001": {
+      "status": "passing",
+      "evidence": "harness/evidence/F001-3fd537ce6245.json",
+      "verified_at": "2026-12-13T21:10:53+00:00"
+    },
+    "F002": {
+      "status": "pending",
+      "reopened_at": "2026-12-13T21:10:50+00:00",
+      "reason": "Verify the initial feature in isolation for its first commit",
+      "previous_evidence": null
+    },
+    "F003": {
+      "status": "pending"
+    },
+    "F004": {
+      "status": "pending"
+    },
+    "F005": {
+      "status": "pending"
+    },
+    "F006": {
+      "status": "pending"
+    },
+    "F007": {
+      "status": "pending"
+    },
+    "F008": {
+      "status": "pending"
+    },
+    "F009": {
+      "status": "pending"
+    },
+    "F010": {
+      "status": "pending"
+    },
+    "F011": {
+      "status": "pending"
+    },
+    "F012": {
+      "status": "pending"
+    },
+    "F013": {
+      "status": "pending"
+    },
+    "F014": {
+      "status": "pending"
+    },
+    "F015": {
+      "status": "pending"
+    },
+    "F016": {
+      "status": "pending"
+    },
+    "F017": {
+      "status": "pending"
+    },
+    "F018": {
+      "status": "pending"
+    },
+    "F019": {
+      "status": "pending"
+    },
+    "F020": {
+      "status": "pending"
+    },
+    "F021": {
+      "status": "pending"
+    },
+    "F022": {
+      "status": "pending"
+    },
+    "F023": {
+      "status": "pending"
+    },
+    "F024": {
+      "status": "pending"
+    },
+    "F025": {
+      "status": "pending"
+    },
+    "F026": {
+      "status": "pending"
+    },
+    "F027": {
+      "status": "pending"
+    },
+    "F028": {
+      "status": "pending"
+    },
+    "F029": {
+      "status": "pending"
+    },
+    "F030": {
+      "status": "pending"
+    },
+    "F031": {
+      "status": "pending"
+    },
+    "F032": {
+      "status": "pending"
+    },
+    "F033": {
+      "status": "pending"
+    },
+    "F034": {
+      "status": "pending"
+    },
+    "F035": {
+      "status": "pending"
+    },
+    "F036": {
+      "status": "pending"
+    },
+    "F037": {
+      "status": "pending"
+    },
+    "F038": {
+      "status": "pending"
+    },
+    "F039": {
+      "status": "pending"
+    },
+    "F040": {
+      "status": "pending"
+    },
+    "F041": {
+      "status": "pending"
+    }
+  }
+}

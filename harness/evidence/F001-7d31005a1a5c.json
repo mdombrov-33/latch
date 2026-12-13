@@ -1,0 +1,27 @@
+{
+  "feature": "F001",
+  "run_id": "F001-7d31005a1a5c",
+  "at": "2026-12-13T20:58:08+00:00",
+  "spec_sha256": "4480cba69904dcab481f0b5f5d8716a6d542031e6ec364a2fa328bec7059d3fa",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f001_foundation.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 2,
+      "seconds": 0.01,
+      "log_sha256": "baf59006d12e9a399c87c5ee504b2f17a8d3382b2709f79d7af351be066cc77b"
+    }
+  ],
+  "passing": false
+}

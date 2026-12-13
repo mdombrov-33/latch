@@ -1,0 +1,92 @@
+{
+  "feature": "F001",
+  "run_id": "F001-3fd537ce6245",
+  "at": "2026-12-13T21:10:53+00:00",
+  "spec_sha256": "4480cba69904dcab481f0b5f5d8716a6d542031e6ec364a2fa328bec7059d3fa",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f001_foundation.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 1.05,
+      "log_sha256": "c178449272bb51b7cf4ea950c6169cee3d94d323b8186f6cd7eca96df22dc4a9"
+    },
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "lock",
+          "--check"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.009,
+      "log_sha256": "1170ae674239c595bab7581182cb86e34d45b74f77a3205034fc85d4aac85189"
+    },
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "ruff",
+          "check",
+          "."
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.34,
+      "log_sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "ruff",
+          "format",
+          "--check",
+          "."
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.03,
+      "log_sha256": "eee76f865de5a9f2456950f710ae5d5f9b5bd0ea02aa54f614c5eed6642a0bfd"
+    },
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "mypy",
+          "src"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 2.013,
+      "log_sha256": "f9b031e5c45aa702cd4fef028d465551cb20a2c4698e0913c7b00766b20ac4d8"
+    }
+  ],
+  "passing": true
+}

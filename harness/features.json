@@ -1,0 +1,1668 @@
+{
+  "schema_version": 1,
+  "features": [
+    {
+      "id": "F001",
+      "milestone": "M00",
+      "title": "Initialize locked Python project and health foundation",
+      "depends_on": [],
+      "references": [
+        "docs/engineering/workflow.md",
+        "docs/engineering/defaults.md",
+        "docs/architecture/topology.md"
+      ],
+      "invariants": [
+        "SEC-18",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "Use uv init and uv add to create a real backend package with compatible Python, FastAPI, Uvicorn, pytest, Ruff and mypy; record verified versions.",
+        "GET /health/live returns 200; invalid route returns safe 404; test uses real FastAPI app.",
+        "Commit real uv.lock, configure lint/type/test; no database or provider claims yet."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f001_foundation.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "lock",
+            "--check"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "ruff",
+            "check",
+            "."
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "ruff",
+            "format",
+            "--check",
+            "."
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "mypy",
+            "src"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F002",
+      "milestone": "M00",
+      "title": "Compose PostgreSQL and reproducible local commands",
+      "depends_on": [
+        "F001"
+      ],
+      "references": [
+        "docs/operations/deployment.md",
+        "docs/engineering/workflow.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-18",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "Pin verified PostgreSQL image, separate app/migration/DBOS/Keycloak roles and databases; only local test connections permitted.",
+        "Create idempotent bootstrap, .env.example with names only, disposable test guard, health and smoke commands.",
+        "Real DB connection and role separation test; compose config valid; no volume deletion."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f002_postgres.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": ".",
+          "argv": [
+            "docker",
+            "compose",
+            "-f",
+            "infra/compose.yaml",
+            "config",
+            "--quiet"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F003",
+      "milestone": "M01",
+      "title": "SQLAlchemy foundation and reviewed initial migration",
+      "depends_on": [
+        "F002"
+      ],
+      "references": [
+        "docs/contracts/database.md",
+        "docs/engineering/workflow.md",
+        "docs/architecture/topology.md"
+      ],
+      "invariants": [
+        "SEC-18",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "Add SQLAlchemy, psycopg, Alembic using uv; model users/departments/resources first, generated and reviewed migration.",
+        "Migrate empty disposable Postgres, run alembic check and test one head/constraints; no create_all.",
+        "Repository sessions explicit, runtime role cannot mutate schema; idempotent seed catalog and users."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f003_schema.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "alembic",
+            "check"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F004",
+      "milestone": "M01",
+      "title": "Canonical domain and state transition contracts",
+      "depends_on": [
+        "F003"
+      ],
+      "references": [
+        "docs/product/domain.md",
+        "docs/product/access-matrix.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-05",
+        "SEC-12"
+      ],
+      "acceptance": [
+        "Implement typed canonical intent, stable hash, duration validation and state transition graph.",
+        "Reject ambiguous, invalid and unsupported request fields and illegal transitions; no authority from model data.",
+        "Test deterministic hashes, stale version and terminal-state invariants."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f004_domain.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F005",
+      "milestone": "M01",
+      "title": "Append-only transactional audit foundation",
+      "depends_on": [
+        "F004"
+      ],
+      "references": [
+        "docs/security/audit.md",
+        "docs/contracts/database.md",
+        "docs/engineering/workflow.md"
+      ],
+      "invariants": [
+        "SEC-15",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Generate audit/head/outbox migration and constrained append role; event canonicalization and chain.",
+        "Atomic audit with test domain effect; rollback both on failure; concurrency preserves chain order.",
+        "Runtime role cannot update/delete/truncate audit, no secret canary in stored payload."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f005_audit.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F006",
+      "milestone": "M02",
+      "title": "Keycloak realm and actual identity validation",
+      "depends_on": [
+        "F005"
+      ],
+      "references": [
+        "docs/security/identity.md",
+        "docs/operations/deployment.md",
+        "docs/product/domain.md"
+      ],
+      "invariants": [
+        "SEC-01",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "Configure real Keycloak realm/clients/users, exact redirect URI and no offline/password grants, protected realm credentials.",
+        "Verify valid JWT identity and reject wrong issuer/audience/signature, inactive local user, role mismatch.",
+        "Record verified Keycloak version and issuer topology; no fake auth production path."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f006_keycloak.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F007",
+      "milestone": "M02",
+      "title": "BFF login and protected server-side sessions",
+      "depends_on": [
+        "F006"
+      ],
+      "references": [
+        "docs/security/identity.md",
+        "docs/contracts/database.md",
+        "docs/contracts/api.md"
+      ],
+      "invariants": [
+        "SEC-01",
+        "SEC-02",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Authlib code+PKCE flow, state/nonce validation, one-use login records, encrypted server-side tokens, opaque session cookie.",
+        "Test actual OIDC login/session, fixation, expired/invalid state, no browser OAuth token or plaintext DB token.",
+        "Session idle/absolute expiry and refresh rotation; generated migration reviewed."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f007_sessions.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F008",
+      "milestone": "M02",
+      "title": "CSRF, logout and current human scope",
+      "depends_on": [
+        "F007"
+      ],
+      "references": [
+        "docs/security/identity.md",
+        "docs/contracts/api.md",
+        "docs/security/invariants.md"
+      ],
+      "invariants": [
+        "SEC-02",
+        "SEC-19",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Origin+CSRF required on write, session endpoint safe DTO, logout invalidates session and grants.",
+        "Test cross-origin/missing token, session reuse after logout and wrong owner; safe errors and no leaked credentials.",
+        "Verify provider online session validation and document revocation limits."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f008_session_scope.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F009",
+      "milestone": "M03",
+      "title": "OPA policy bundle and deterministic access matrix",
+      "depends_on": [
+        "F008"
+      ],
+      "references": [
+        "docs/security/policy.md",
+        "docs/product/access-matrix.md",
+        "docs/security/invariants.md"
+      ],
+      "invariants": [
+        "SEC-04",
+        "SEC-06"
+      ],
+      "acceptance": [
+        "Implement typed trusted input/output, default deny Rego for catalog, proposal, approval, effect and protected access.",
+        "OPA tests cover all eight resources, missing input, self/cross-dept approval and prohibited action.",
+        "Real OPA integration tests unreachable/malformed/version drift => no effect."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f009_policy.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": ".",
+          "argv": [
+            "opa",
+            "test",
+            "policies/"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F010",
+      "milestone": "M03",
+      "title": "Resource catalog and protected resource consumer",
+      "depends_on": [
+        "F009"
+      ],
+      "references": [
+        "docs/product/access-matrix.md",
+        "docs/contracts/api.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-13",
+        "SEC-19",
+        "SEC-04"
+      ],
+      "acceptance": [
+        "Expose eligible catalog metadata, generic protected read/use endpoint enforcing live entitlement and DB time.",
+        "With test-seeded entitlement actual payload/read-use permitted; before/after expiry and wrong identity denied.",
+        "Runtime API does not grant itself arbitrary access, no blanket admin bypass."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f010_resources.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F011",
+      "milestone": "M04",
+      "title": "Ticket intake and versioned confirmation API",
+      "depends_on": [
+        "F010"
+      ],
+      "references": [
+        "docs/product/domain.md",
+        "docs/architecture/workflow.md",
+        "docs/contracts/api.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-05",
+        "SEC-19",
+        "SEC-15"
+      ],
+      "acceptance": [
+        "Generated ticket/task/intent schema; natural text input, deterministic fixture interpreter only in tests, clarification and exact confirmation.",
+        "Owner-only list/detail/cancel; reject stale version/hash, altered intent and cross-user access.",
+        "Audit confirmation and invalidation, no grant from unconfirmed text."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f011_tickets.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F012",
+      "milestone": "M04",
+      "title": "Independent approval inbox and proposal binding",
+      "depends_on": [
+        "F011"
+      ],
+      "references": [
+        "docs/product/access-matrix.md",
+        "docs/security/policy.md",
+        "docs/architecture/workflow.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-05",
+        "SEC-06",
+        "SEC-19"
+      ],
+      "acceptance": [
+        "Persist immutable proposal and independent decision, exact hash/version/expiry, role recheck, approved/rejected audit.",
+        "Moderate manager same dept; sensitive security admin; self/cross-dept/prohibited/stale approval fails.",
+        "No pre-approval entitlement, no approval by model, no weaker fallback reviewer."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f012_approval.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F013",
+      "milestone": "M04",
+      "title": "Atomic idempotent grant and protected effect",
+      "depends_on": [
+        "F012"
+      ],
+      "references": [
+        "docs/contracts/database.md",
+        "docs/security/policy.md",
+        "docs/product/access-matrix.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-04",
+        "SEC-05",
+        "SEC-06",
+        "SEC-12",
+        "SEC-13",
+        "SEC-15"
+      ],
+      "acceptance": [
+        "One domain transaction validates current snapshot, consumes exact approval, inserts effect+entitlement+audit+outbox; low-risk policy-allowed path.",
+        "Real concurrent Postgres tests show one grant/approval consumption, stale or conflicting key denied; rollback on audit failure.",
+        "Actual protected resource allows only authorized result; deterministic integration test uses real policy, no exposed insecure execution stub."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f013_grant.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F014",
+      "milestone": "M04",
+      "title": "Relinquish, emergency revoke and expiry enforcement",
+      "depends_on": [
+        "F013"
+      ],
+      "references": [
+        "docs/product/access-matrix.md",
+        "docs/contracts/database.md",
+        "docs/architecture/runtime.md"
+      ],
+      "invariants": [
+        "SEC-13",
+        "SEC-15",
+        "SEC-16"
+      ],
+      "acceptance": [
+        "Owner relinquish/admin revoke with atomic audit and idempotency; expiration denied at resource read time.",
+        "Expired/revoked grant never authorizes new operation even with scheduler stopped; renewal new ticket.",
+        "Wrong-owner and duplicate revoke tests; no LLM involvement."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f014_revoke.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F015",
+      "milestone": "M05",
+      "title": "DBOS durable workflow and deterministic recovery",
+      "depends_on": [
+        "F014"
+      ],
+      "references": [
+        "docs/architecture/workflow.md",
+        "docs/architecture/runtime.md",
+        "docs/architecture/topology.md"
+      ],
+      "invariants": [
+        "SEC-12",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Add real DBOS using uv, separate persistence, workflow ID from task; external I/O inside supported steps.",
+        "Use real DBOS and Postgres to prove suspend/restart/resume with no credentials persisted.",
+        "Outbox signals idempotent; domain authoritative state, no duplicate workflow/effect."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f015_dbos.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F016",
+      "milestone": "M05",
+      "title": "Approval waits, idempotent execution and scheduled expiry",
+      "depends_on": [
+        "F015"
+      ],
+      "references": [
+        "docs/architecture/workflow.md",
+        "docs/architecture/runtime.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-06",
+        "SEC-12",
+        "SEC-13"
+      ],
+      "acceptance": [
+        "Persist wait and resume via supported DBOS signaling; timeouts and stale approval recheck.",
+        "Crash after committed grant before response recovers one effect; duplicate signals and expired task tested.",
+        "Dedicated expiry role revokes due grants only, no grant access; audit once."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f016_recovery.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F017",
+      "milestone": "M06",
+      "title": "Persistent budgets and admission control",
+      "depends_on": [
+        "F016"
+      ],
+      "references": [
+        "docs/architecture/runtime.md",
+        "docs/architecture/workflow.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-12",
+        "SEC-14"
+      ],
+      "acceptance": [
+        "Generate budget/quota migration; atomic pre-dispatch reservation, actual reconciliation, active vs wait time and absolute deadline.",
+        "Parallel admission/cost reservations cannot exceed cap, crash/resume cannot reset usage.",
+        "Limit provider output, reject unknown prices, no retry beyond budget; 429 safe."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f017_budget.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F018",
+      "milestone": "M06",
+      "title": "Timeouts, retry classes, circuit breakers and loops",
+      "depends_on": [
+        "F017"
+      ],
+      "references": [
+        "docs/architecture/runtime.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-12",
+        "SEC-14"
+      ],
+      "acceptance": [
+        "Bound every external call, transient retry with jitter, per-dependency breaker, deterministic loop detection.",
+        "Simulate permanent/temporary failures, unknown mutation outcome, repeated call, cancellation and cooldown.",
+        "No fail-open policy or duplicate effect; record safe metrics."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f018_reliability.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F019",
+      "milestone": "M06",
+      "title": "Runtime kill switch and controlled recovery",
+      "depends_on": [
+        "F018"
+      ],
+      "references": [
+        "docs/operations/agentsecops.md",
+        "docs/security/invariants.md",
+        "docs/contracts/database.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-16",
+        "SEC-13",
+        "SEC-15"
+      ],
+      "acceptance": [
+        "Global/capability flags epoch and admin CSRF-protected controls; check at resume, dispatch, effect transaction.",
+        "Disable while awaiting approval then resume denied; concurrent effect ordering documented/tested.",
+        "Independent expiry/revoke active, explicit recovery cannot override deny or terminal task."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f019_containment.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F020",
+      "milestone": "M07",
+      "title": "Stable Keycloak exchange and independent worker identity",
+      "depends_on": [
+        "F019"
+      ],
+      "references": [
+        "docs/security/identity.md",
+        "docs/security/delegation.md",
+        "docs/engineering/defaults.md"
+      ],
+      "invariants": [
+        "SEC-03",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Configure supported standard exchange and audience/scope restrictions, separate actor credential.",
+        "Actual Keycloak token validation tests wrong audience/scope/actor; no preview or exchanged refresh token.",
+        "Verify provider session online check; if unsupported block rather than weaken, record installed API evidence."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f020_exchange.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F021",
+      "milestone": "M07",
+      "title": "Opaque task-bound grants and reauthentication",
+      "depends_on": [
+        "F020"
+      ],
+      "references": [
+        "docs/security/delegation.md",
+        "docs/security/identity.md",
+        "docs/contracts/database.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-03",
+        "SEC-05",
+        "SEC-11",
+        "SEC-12"
+      ],
+      "acceptance": [
+        "Persist only opaque handle digest + exact exchanged token digest, actor/task/intent/resource/scope/session bindings.",
+        "Test swapped token/actor/task, expiry, revoked session, stale intent and read-only clarification scope.",
+        "On invalid session pause; same subject explicit rebind; no broad credential fallback or checkpoint token."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f021_delegation.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F022",
+      "milestone": "M08",
+      "title": "FastMCP private transport and independent PEP",
+      "depends_on": [
+        "F021"
+      ],
+      "references": [
+        "docs/security/mcp.md",
+        "docs/security/delegation.md",
+        "docs/contracts/tools.md"
+      ],
+      "invariants": [
+        "SEC-03",
+        "SEC-07",
+        "SEC-04"
+      ],
+      "acceptance": [
+        "Run real FastMCP Streamable HTTP service with independently validated subject token, worker token and opaque grant; transport credentials never model args.",
+        "Register strict catalog/inspect tools; direct unauthorized transport, wrong task/stage and malformed input denied.",
+        "Verify supported middleware/header isolation and no private service exposure."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f022_mcp.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F023",
+      "milestone": "M08",
+      "title": "Manifest pinning and drift detection",
+      "depends_on": [
+        "F022"
+      ],
+      "references": [
+        "docs/security/mcp.md",
+        "docs/contracts/tools.md"
+      ],
+      "invariants": [
+        "SEC-07",
+        "SEC-18"
+      ],
+      "acceptance": [
+        "Generate actual complete tool inventory manifest candidate, review and pin canonical SHA-256; verify before model registration.",
+        "Unknown/missing/duplicate/modified description/schema/version rejected; reconnect invalidates cache.",
+        "CI drift test; remote self-reported digest never authoritative."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f023_manifest.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F024",
+      "milestone": "M09",
+      "title": "Presidio and redaction boundaries",
+      "depends_on": [
+        "F023"
+      ],
+      "references": [
+        "docs/security/guardrails.md",
+        "docs/security/invariants.md",
+        "docs/engineering/workflow.md"
+      ],
+      "invariants": [
+        "SEC-08",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Install compatible Presidio/NLP assets via approved commands; deterministic custom secret recognizers, input/output sanitization.",
+        "Canary test across model payload, persisted sanitized text, traces and error output; no raw token leaks.",
+        "Fail closed sensitive path if scanner unavailable; no security claim from heuristic alone."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f024_dlp.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F025",
+      "milestone": "M09",
+      "title": "Pydantic AI typed interpretation and model routing",
+      "depends_on": [
+        "F024"
+      ],
+      "references": [
+        "docs/architecture/agent.md",
+        "docs/security/guardrails.md",
+        "docs/contracts/tools.md"
+      ],
+      "invariants": [
+        "SEC-05",
+        "SEC-08",
+        "SEC-17"
+      ],
+      "acceptance": [
+        "Native Pydantic AI primary adapter, typed intent and stage-specific catalog tool, prompt versioning; deterministic test model.",
+        "Reject unsupported/ambiguous/extra fields and injection; no auto confirmation or mutation.",
+        "Approved model/provider config prevents unapproved routing; hosted checks separately verified, no fabricated model IDs."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f025_agent.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F026",
+      "milestone": "M09",
+      "title": "Contextual guard and bounded action proposal",
+      "depends_on": [
+        "F025"
+      ],
+      "references": [
+        "docs/architecture/agent.md",
+        "docs/security/guardrails.md",
+        "docs/security/policy.md"
+      ],
+      "invariants": [
+        "SEC-04",
+        "SEC-08",
+        "SEC-06"
+      ],
+      "acceptance": [
+        "Separate tool-less guard with typed verdict bound to exact proposal/evidence/model; no credentials or tools.",
+        "Mismatch/invalid/timeout/review/deny holds, guard allow never replaces OPA or approval.",
+        "Test malicious intent and guard failures; model cannot select arbitrary mutation."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f026_guard.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F027",
+      "milestone": "M09",
+      "title": "Deterministic MCP grant dispatch after authorization",
+      "depends_on": [
+        "F026"
+      ],
+      "references": [
+        "docs/contracts/tools.md",
+        "docs/security/delegation.md",
+        "docs/security/mcp.md",
+        "docs/architecture/workflow.md"
+      ],
+      "invariants": [
+        "SEC-03",
+        "SEC-06",
+        "SEC-07",
+        "SEC-12",
+        "SEC-15"
+      ],
+      "acceptance": [
+        "Add real grant_access tool through same atomic domain service, update reviewed manifest; only deterministic executor calls it.",
+        "Verify valid delegated task, live session/current policy/guard/approval; unauthorized direct call and stale approval no DB effects.",
+        "Crash/retry exactly one logical grant; no bearer tokens in DBOS output."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f027_dispatch.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F028",
+      "milestone": "M10",
+      "title": "Governed knowledge ingestion and quarantine",
+      "depends_on": [
+        "F027"
+      ],
+      "references": [
+        "docs/security/retrieval.md",
+        "docs/security/guardrails.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-09",
+        "SEC-10",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Generated document/version/chunk schema, bounded Markdown/text PDF parser and scan, admin-only lifecycle.",
+        "Reject oversized/encrypted/invalid file and quarantine malicious input; raw content never model visible.",
+        "Explicit review exact immutable version; audit and no automatic publish."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f028_ingestion.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F029",
+      "milestone": "M10",
+      "title": "Local FastEmbed and Qdrant staged indexing",
+      "depends_on": [
+        "F028"
+      ],
+      "references": [
+        "docs/security/retrieval.md",
+        "docs/operations/deployment.md",
+        "docs/contracts/database.md"
+      ],
+      "invariants": [
+        "SEC-09",
+        "SEC-10",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "Verify installed FastEmbed dense/sparse APIs and dimensions; pin trusted model assets, Qdrant named vectors and identifiers only payload.",
+        "Stage indexing reviewed version then atomically publish DB pointer; partial failure stays inaccessible.",
+        "Real Qdrant tests for dimension mismatch, duplicate outbox and delayed index cleanup."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f029_index.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F030",
+      "milestone": "M10",
+      "title": "Hybrid retrieval and authoritative ACL revalidation",
+      "depends_on": [
+        "F029"
+      ],
+      "references": [
+        "docs/security/retrieval.md",
+        "docs/security/invariants.md",
+        "docs/contracts/tools.md"
+      ],
+      "invariants": [
+        "SEC-09",
+        "SEC-10",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Both dense/sparse filters, RRF bounded fusion, DB revalidation current ACL/classification/status/version before content access.",
+        "Real cross-dept and stale Qdrant tests show forbidden chunks/metadata never returned; no unfiltered fallback.",
+        "Retire/quarantine DB first, actual stale candidate blocked; authorized citations correct."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f030_retrieval.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F031",
+      "milestone": "M10",
+      "title": "Secure knowledge tool and task-scoped context",
+      "depends_on": [
+        "F030"
+      ],
+      "references": [
+        "docs/architecture/agent.md",
+        "docs/security/retrieval.md",
+        "docs/security/mcp.md",
+        "docs/security/guardrails.md"
+      ],
+      "invariants": [
+        "SEC-07",
+        "SEC-08",
+        "SEC-09",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Register search_knowledge through verified MCP manifest, authorized evidence only; retrieved text untrusted.",
+        "Test indirect injection and forbidden canary absent from captured model input; no stale memory across task/resume.",
+        "Model citations validated, missing evidence hold; guard bound to evidence version."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f031_rag_agent.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F032",
+      "milestone": "M11",
+      "title": "Signed independent audit anchors and verifier",
+      "depends_on": [
+        "F031"
+      ],
+      "references": [
+        "docs/security/audit.md",
+        "docs/contracts/database.md",
+        "docs/operations/agentsecops.md"
+      ],
+      "invariants": [
+        "SEC-15",
+        "SEC-11"
+      ],
+      "acceptance": [
+        "Use established crypto signing library, separate signer key, pinned public verification and independent storage.",
+        "Detect tampering, deletion/reorder, truncation before anchor, wrong key and invalid signature.",
+        "No WORM claim; admin restricted audit/integrity API, verify runtime cannot alter ledger."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f032_anchors.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F033",
+      "milestone": "M11",
+      "title": "Sanitized Logfire/OTel and trace reconstruction",
+      "depends_on": [
+        "F032"
+      ],
+      "references": [
+        "docs/security/audit.md",
+        "docs/architecture/agent.md",
+        "docs/security/guardrails.md"
+      ],
+      "invariants": [
+        "SEC-11",
+        "SEC-17",
+        "SEC-15"
+      ],
+      "acceptance": [
+        "Configure actual Logfire/OTel with hosted opt-in only, sanitized correlated spans, no raw payload capture.",
+        "Test secret canary absent and task linkage across resume; trace distinct from ledger.",
+        "Safe replay with synthetic recorded fixtures, no actual mutation replay; hosted export separate opt-in test."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f033_telemetry.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F034",
+      "milestone": "M12",
+      "title": "React scaffold and generated API client",
+      "depends_on": [
+        "F033"
+      ],
+      "references": [
+        "docs/frontend/ui.md",
+        "docs/engineering/workflow.md",
+        "docs/contracts/api.md"
+      ],
+      "invariants": [
+        "SEC-18",
+        "SEC-19"
+      ],
+      "acceptance": [
+        "Use Bun/Vite generator and bun add, real lockfile, TanStack Router/Query, Tailwind and shadcn generator, openapi-typescript generated client.",
+        "Implement session bootstrap/logout, CSRF, error handling and cache clearing; no OAuth tokens in browser.",
+        "Create scripts lint/typecheck/build/test, contract drift generation and minimal UI tests."
+      ],
+      "checks": [
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "install",
+            "--frozen-lockfile"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "lint"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "typecheck"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "build"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "test:unit"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F035",
+      "milestone": "M12",
+      "title": "Employee request, confirmation and resource screens",
+      "depends_on": [
+        "F034"
+      ],
+      "references": [
+        "docs/frontend/ui.md",
+        "docs/contracts/api.md",
+        "docs/product/domain.md"
+      ],
+      "invariants": [
+        "SEC-05",
+        "SEC-13",
+        "SEC-19"
+      ],
+      "acceptance": [
+        "My requests/detail, clarification/confirmation/status and reauth/cancel; resource catalog and my access with actual protected resource response.",
+        "Playwright requester flow uses real backend and role login; no auto confirm/optimistic grant, no unsafe raw HTML.",
+        "Expiry and relinquish reflected; wrong owner direct access denied."
+      ],
+      "checks": [
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "test:e2e",
+            "--",
+            "tests/employee.spec.ts"
+          ],
+          "timeout": 600
+        }
+      ]
+    },
+    {
+      "id": "F036",
+      "milestone": "M12",
+      "title": "Reviewer and security administrator screens",
+      "depends_on": [
+        "F035"
+      ],
+      "references": [
+        "docs/frontend/ui.md",
+        "docs/product/access-matrix.md",
+        "docs/operations/agentsecops.md"
+      ],
+      "invariants": [
+        "SEC-06",
+        "SEC-10",
+        "SEC-15",
+        "SEC-16",
+        "SEC-19"
+      ],
+      "acceptance": [
+        "Approval inbox and exact proposal review, knowledge lifecycle, audit integrity and controls, emergency revoke.",
+        "Playwright distinct requester/reviewer/admin; self approval, stale proposal, wrong role, quarantine and kill controls tested.",
+        "Loading/empty/error/denied states, no sensitive cache after logout, responsive accessibility."
+      ],
+      "checks": [
+        {
+          "cwd": "frontend",
+          "argv": [
+            "bun",
+            "run",
+            "test:e2e",
+            "--",
+            "tests/admin.spec.ts"
+          ],
+          "timeout": 600
+        }
+      ]
+    },
+    {
+      "id": "F037",
+      "milestone": "M13",
+      "title": "Adversarial regression dataset and Pydantic Evals",
+      "depends_on": [
+        "F036"
+      ],
+      "references": [
+        "docs/testing/evaluations.md",
+        "docs/testing/strategy.md",
+        "docs/architecture/agent.md"
+      ],
+      "invariants": [
+        "SEC-08",
+        "SEC-09",
+        "SEC-18"
+      ],
+      "acceptance": [
+        "Create versioned cases E01\u2013E28 with deterministic expected decisions and effects, structured extraction/citation and guard quality evals.",
+        "Security tests use actual boundaries; utility scores reported separately; any critical violation fails.",
+        "Run offline deterministic evaluation command; live model validation optional until release gate, no fabricated scores."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f037_evals.py"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F038",
+      "milestone": "M13",
+      "title": "Promptfoo bounded red-team and system regression",
+      "depends_on": [
+        "F037"
+      ],
+      "references": [
+        "docs/testing/evaluations.md",
+        "docs/testing/strategy.md",
+        "docs/security/threat-model.md"
+      ],
+      "invariants": [
+        "SEC-08",
+        "SEC-18"
+      ],
+      "acceptance": [
+        "Use supported Promptfoo local synthetic endpoint and bounded cases, install via Bun with lock; no external target.",
+        "Assert actual persisted effects and forbidden context, no unapproved provider routing; replay/concurrency/outage scenarios.",
+        "Provide reproducible command and actual local report, no security bypass for test."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f038_redteam.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": "evals",
+          "argv": [
+            "bun",
+            "run",
+            "redteam"
+          ],
+          "timeout": 600
+        }
+      ]
+    },
+    {
+      "id": "F039",
+      "milestone": "M14",
+      "title": "Deployment hardening and reproducible fresh checkout",
+      "depends_on": [
+        "F038"
+      ],
+      "references": [
+        "docs/operations/deployment.md",
+        "docs/security/threat-model.md",
+        "docs/engineering/workflow.md"
+      ],
+      "invariants": [
+        "SEC-20",
+        "SEC-18"
+      ],
+      "acceptance": [
+        "All Compose services, isolated networks, nonroot where supported, secrets and verified image pins, readiness, explicit migration job.",
+        "Real fresh disposable smoke from locked dependencies, no public internal services, no secrets in images.",
+        "Backup/restore app data and anchor, Qdrant rebuild; document local resource limits; no remote deploy."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f039_deploy.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": ".",
+          "argv": [
+            "docker",
+            "compose",
+            "-f",
+            "infra/compose.yaml",
+            "config",
+            "--quiet"
+          ],
+          "timeout": 300
+        }
+      ]
+    },
+    {
+      "id": "F040",
+      "milestone": "M14",
+      "title": "Security CI and release gates",
+      "depends_on": [
+        "F039"
+      ],
+      "references": [
+        "docs/operations/agentsecops.md",
+        "docs/testing/strategy.md",
+        "docs/engineering/workflow.md"
+      ],
+      "invariants": [
+        "SEC-17",
+        "SEC-18",
+        "SEC-20"
+      ],
+      "acceptance": [
+        "GitHub Actions reviewed SHA pins/minimal permissions, locked builds, real tests, Rego, migration/client/manifest drift.",
+        "Gitleaks, Semgrep, Trivy and SBOM commands actually run locally; credentialed eval separated; no blanket suppressions.",
+        "Release manifest distinguishes offline vs live checks and unresolved risks; CI execution unverified until connected."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f040_ci.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": ".",
+          "argv": [
+            "just",
+            "release-check"
+          ],
+          "timeout": 900
+        }
+      ]
+    },
+    {
+      "id": "F041",
+      "milestone": "M14",
+      "title": "Final incident tabletop and end-to-end readiness",
+      "depends_on": [
+        "F040"
+      ],
+      "references": [
+        "docs/operations/agentsecops.md",
+        "docs/testing/evaluations.md",
+        "docs/security/invariants.md",
+        "docs/engineering/learning.md"
+      ],
+      "invariants": [
+        "SEC-03",
+        "SEC-06",
+        "SEC-09",
+        "SEC-12",
+        "SEC-13",
+        "SEC-15",
+        "SEC-16",
+        "SEC-18"
+      ],
+      "acceptance": [
+        "Run full synthetic end-to-end lifecycle including real OIDC, MCP, OPA, DBOS, Qdrant, protected resources, approvals and audit.",
+        "Demonstrate kill during approval, stale index and crash after commit; verify no unauthorized effects, documented residual risks.",
+        "Run all regression gates; record live hosted efficacy as unverified unless actual authorized tests ran, no production certification claim; final learning walkthrough."
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "../scripts/pytest_gate.py",
+            "tests/test_f041_readiness.py"
+          ],
+          "timeout": 300
+        },
+        {
+          "cwd": ".",
+          "argv": [
+            "just",
+            "release-check"
+          ],
+          "timeout": 900
+        }
+      ]
+    }
+  ]
+}
