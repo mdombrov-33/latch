@@ -37,3 +37,7 @@ smoke:
     cd backend && uv run --locked python ../scripts/pytest_gate.py tests/test_f002_postgres.py -k own_database
 test:
     cd backend && uv run --locked python ../scripts/pytest_gate.py tests
+migrate:
+    cd backend && uv run --locked alembic upgrade head
+seed:
+    cd backend && uv run --locked python -m access_agent.db.seed

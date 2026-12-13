@@ -1,0 +1,43 @@
+{
+  "feature": "F003",
+  "run_id": "F003-6004eb2a100f",
+  "at": "2026-12-13T21:23:17+00:00",
+  "spec_sha256": "2f76979b4d756a8477046b9a17a5c554da2d18bcc7dcfdee2e8b44d8fb7ac642",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f003_schema.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.601,
+      "log_sha256": "9ecd3687c13c7ea0c91c7aedbd77d729daaef2e196e6b47103b080c8b0557eca"
+    },
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "alembic",
+          "check"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.28,
+      "log_sha256": "f53f6df9f18f5f13c72948cce8e94ee70bb40b3a5025fb39517ba54e42e38052"
+    }
+  ],
+  "passing": true
+}

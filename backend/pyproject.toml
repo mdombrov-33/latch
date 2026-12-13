@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Backend for the Enterprise Access Agent"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.168.0",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
     "uvicorn>=0.56.0",
 ]
 
@@ -16,7 +19,6 @@ build-backend = "uv_build"
 dev = [
     "httpx2>=2.18.1",
     "mypy",
-    "psycopg[binary]>=3.3.10",
     "pytest",
     "ruff",
 ]

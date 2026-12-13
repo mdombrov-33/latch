@@ -9,3 +9,5 @@ Migrations: one explicit job `uv run --locked alembic upgrade head` with migrati
 Run `just up` with local Docker available. It creates `.local/postgres.env` with generated credentials, synchronizes the locked Python environment, and starts the `local-db` profile on `127.0.0.1:55432`. Once PostgreSQL is healthy, it provisions the three test databases and four roles. Keep the credential file with the local volume so subsequent starts use the original passwords.
 
 Run `just smoke` to check the four role logins, `just test` for the full backend suite, or `just verify F002` to record verification evidence. `just down` removes the Compose container and network and preserves the database volume.
+
+Run `just migrate` after startup to apply the application schema as the migration role. `just seed` adds the synthetic departments, users and catalog in one transaction. Rerunning it preserves existing records. The seed issuer is `https://access-lab.invalid/realms/access-lab`, reserved for local fixtures. Apply the migration before running the schema tests or the full backend suite.
