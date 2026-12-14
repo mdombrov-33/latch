@@ -4,11 +4,11 @@ Q006–Q009, Q016–Q018, Q025, Q032. DBOS workflow ID = task UUID; persisted do
 
 | State | Allowed transition and authority |
 |---|---|
-| RECEIVED | → INTERPRETING worker; → CANCELLED owner |
-| INTERPRETING | → NEEDS_CLARIFICATION or AWAITING_CONFIRMATION via validated intent proposal; → DENIED unsupported; → FAILED budget/error |
+| RECEIVED | → INTERPRETING worker; → CANCELLED owner; → EXPIRED at deadline |
+| INTERPRETING | → NEEDS_CLARIFICATION or AWAITING_CONFIRMATION via validated intent proposal; → DENIED unsupported; → FAILED budget/error; → EXPIRED at deadline |
 | NEEDS_CLARIFICATION | → INTERPRETING owner clarification; → CANCELLED/EXPIRED |
 | AWAITING_CONFIRMATION | → INVESTIGATING owner exact version/hash confirm; changed content → INTERPRETING new intent version; → CANCELLED/EXPIRED |
-| INVESTIGATING | → AWAITING_APPROVAL or READY from OPA+guard; → DENIED / SECURITY_HOLD / FAILED |
+| INVESTIGATING | → AWAITING_APPROVAL or READY from OPA+guard; → DENIED / SECURITY_HOLD / FAILED; → EXPIRED at deadline |
 | AWAITING_APPROVAL | → READY independent valid approval; → DENIED explicit rejection; → INVESTIGATING if expired/changed policy/evidence; → CANCELLED/EXPIRED |
 | READY | → EXECUTING deterministic authorization+execution claim; → REAUTH_REQUIRED invalid requester session; → SECURITY_HOLD/INVESTIGATING if state changed; → CANCELLED/EXPIRED before claim |
 | REAUTH_REQUIRED | → INVESTIGATING on authenticated same requester rebind; invalidate prior task grants and recheck all approvals/current eligibility; → EXPIRED/CANCELLED |

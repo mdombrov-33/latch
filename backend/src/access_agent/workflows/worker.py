@@ -1,21 +1,23 @@
 """Relay committed task wakeups and recover historical grant receipts."""
 
 import asyncio
-from time import sleep
+import logging
+from time import monotonic, sleep
 from uuid import UUID
 
 from dbos import DBOS, DBOSConfig, SetWorkflowID, WorkflowSerializationFormat, error
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from access_agent.db.local import local_app_engine, local_dbos_engine
 from access_agent.db.models import AccessTask, Effect, Outbox
 from access_agent.db.transactions import workflow_transaction
-from access_agent.domain.task import TaskState
+from access_agent.domain.task import EXPIRABLE_STATES, TaskState
 from access_agent.identity.sessions import database_now
 
 _TOPIC = "task.changed"
 _POLL_SECONDS = 5.0
+_LOGGER = logging.getLogger(__name__)
 _TERMINAL = frozenset(
     {TaskState.DENIED, TaskState.CANCELLED, TaskState.FAILED, TaskState.EXPIRED}
 )
@@ -55,6 +57,9 @@ def observe_task(task_id: UUID) -> tuple[float, str | None]:
                     raise RuntimeError("Completed task has no committed grant receipt")
                 return 0.0, str(effect_id)
             remaining = (task.deadline_at - database_now(db)).total_seconds()
+            if remaining <= 0 and task.state in EXPIRABLE_STATES:
+                # The task is closed only once the expiry sweep commits its audit.
+                return _POLL_SECONDS, None
             return min(_POLL_SECONDS, max(0.0, remaining)), None
     except SQLAlchemyError:
         # DBOS records step errors. Keep connection and query diagnostics out of history.
@@ -128,11 +133,26 @@ def launch() -> None:
     DBOS.launch()
 
 
+def expire_pending_tasks(engine: Engine) -> int:
+    with workflow_transaction(engine, write=True) as db:
+        count: int = db.execute(
+            text("SELECT access_agent.expire_due_tasks()")
+        ).scalar_one()
+        return count
+
+
 def main() -> None:
     engine = local_app_engine("latch_workflow")
     launch()
     try:
+        next_expiry = monotonic()
         while True:
+            if monotonic() >= next_expiry:
+                try:
+                    expire_pending_tasks(engine)
+                except SQLAlchemyError:
+                    _LOGGER.error("Task expiry batch failed")
+                next_expiry = monotonic() + _POLL_SECONDS
             if relay_batch(engine) == 0:
                 sleep(1)
     finally:

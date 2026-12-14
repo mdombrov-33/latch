@@ -1,0 +1,27 @@
+{
+  "feature": "F016",
+  "run_id": "F016-076a13382529",
+  "at": "2026-12-14T08:48:05+00:00",
+  "spec_sha256": "a449798e49047e2d2398662fa6a730229e8cabe31e26220fae7197dfe84300a8",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f016_recovery.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 29.714,
+      "log_sha256": "60df884dd343233e7ba1867750e865673fc933aa93559e57bc805ea4ad325db2"
+    }
+  ],
+  "passing": true
+}

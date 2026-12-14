@@ -23,12 +23,17 @@ class TaskState(StrEnum):
 
 
 _TRANSITIONS = {
-    TaskState.RECEIVED: {TaskState.INTERPRETING, TaskState.CANCELLED},
+    TaskState.RECEIVED: {
+        TaskState.INTERPRETING,
+        TaskState.CANCELLED,
+        TaskState.EXPIRED,
+    },
     TaskState.INTERPRETING: {
         TaskState.NEEDS_CLARIFICATION,
         TaskState.AWAITING_CONFIRMATION,
         TaskState.DENIED,
         TaskState.FAILED,
+        TaskState.EXPIRED,
     },
     TaskState.NEEDS_CLARIFICATION: {
         TaskState.INTERPRETING,
@@ -47,6 +52,7 @@ _TRANSITIONS = {
         TaskState.DENIED,
         TaskState.SECURITY_HOLD,
         TaskState.FAILED,
+        TaskState.EXPIRED,
     },
     TaskState.AWAITING_APPROVAL: {
         TaskState.READY,
@@ -81,6 +87,10 @@ _TRANSITIONS = {
         TaskState.DENIED,
     },
 }
+
+EXPIRABLE_STATES = frozenset(
+    state for state, targets in _TRANSITIONS.items() if TaskState.EXPIRED in targets
+)
 
 
 class StaleTaskVersion(ValueError):
