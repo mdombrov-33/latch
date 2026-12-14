@@ -211,14 +211,17 @@ def test_replay_cannot_use_an_invalidated_approval_or_expired_ready_task(
         app.execute(
             update(ApprovalDecision)
             .where(ApprovalDecision.task_id == ready.task_id)
-            .values(invalidated_at=func.clock_timestamp())
+            .values(
+                invalidated_at=func.clock_timestamp(),
+                version=ApprovalDecision.version + 1,
+            )
         )
         app.commit()
         with _worker() as worker:
             _wait(worker, lambda: _pending(app, ready.task_id) == 0)
             with pytest.raises(TicketConflict):
                 service.grant(ready.task_id, ready.version)
-            _no_commit(ready)
+            _no_commit(ready, approval_version=2)
             _make_due(app, ready.task_id)
             _wait(worker, lambda: _workflow_has(history, ready.task_id, "SUCCESS"))
             expired = _detail(owner, ready)

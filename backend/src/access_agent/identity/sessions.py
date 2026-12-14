@@ -13,10 +13,17 @@ from uuid import UUID, uuid4
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Engine, func, select, text, update
+from sqlalchemy import ColumnElement, Engine, func, select, text, update
 from sqlalchemy.orm import Session, load_only
 
-from access_agent.db.models import BrowserSession, LoginTransaction, User, UserRole
+from access_agent.db.models import (
+    BrowserSession,
+    DelegationGrant,
+    LoginTransaction,
+    User,
+    UserRole,
+)
+from access_agent.identity.grant_records import revoke_grants
 from access_agent.identity.keycloak import InvalidIdentity
 from access_agent.identity.oauth import (
     BrowserOAuth,
@@ -92,10 +99,13 @@ class SessionKeys:
         except KeyError:
             raise ProviderUnavailable("Session key unavailable") from None
 
-    def seal(self, value: str, row: UUID, purpose: str) -> bytes:
+    def seal(
+        self, value: str, row: UUID, purpose: str, *, key_id: str | None = None
+    ) -> bytes:
         iv = token_bytes(12)
-        aad = f"latch:{purpose}:{row}:{self.active}".encode()
-        return iv + AESGCM(self._key(self.active)).encrypt(iv, value.encode(), aad)
+        key_id = self.active if key_id is None else key_id
+        aad = f"latch:{purpose}:{row}:{key_id}".encode()
+        return iv + AESGCM(self._key(key_id)).encrypt(iv, value.encode(), aad)
 
     def open(self, value: bytes, row: UUID, purpose: str, key_id: str) -> str:
         aad = f"latch:{purpose}:{row}:{key_id}".encode()
@@ -132,10 +142,19 @@ class _Refresh:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class TaskCredential:
+    proof: TaskSession
+    access: str
+    subject: str
+    provider_session_id: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _OnlineCheck:
     version: int
     access: str
     subject: str
+    provider_session_id: str
 
 
 class BrowserSessions:
@@ -205,14 +224,22 @@ class BrowserSessions:
                 raise InvalidIdentity("Provider did not establish a session")
             now = database_now(db)
             if _OPAQUE.fullmatch(prior):
-                db.execute(
+                replaced = db.scalar(
                     update(BrowserSession)
                     .where(
                         BrowserSession.token_digest == _digest(prior),
                         BrowserSession.revoked_at.is_(None),
                     )
-                    .values(revoked_at=now, version=BrowserSession.version + 1)
+                    .values(
+                        revoked_at=func.clock_timestamp(),
+                        version=BrowserSession.version + 1,
+                    )
+                    .returning(BrowserSession.id)
                 )
+                if replaced is not None:
+                    revoke_grants(
+                        db, DelegationGrant.session_id == replaced, database_now(db)
+                    )
             row = BrowserSession(
                 id=session_id,
                 token_digest=_digest(session_handle),
@@ -225,24 +252,26 @@ class BrowserSessions:
                 absolute_expires_at=now + SESSION_AGE,
                 csrf_digest=_digest(self.keys.csrf(session_handle, self.keys.active)),
             )
-            self._store_tokens(row, tokens, started)
+            self._store_tokens(row, tokens, started, key_id=self.keys.active)
             db.add(row)
         return path, session_handle
 
     def _store_tokens(
-        self, row: BrowserSession, tokens: Tokens, started: datetime
+        self, row: BrowserSession, tokens: Tokens, started: datetime, *, key_id: str
     ) -> None:
-        row.key_id = self.keys.active
-        row.encrypted_access_token = self.keys.seal(tokens.access, row.id, "access")
-        row.encrypted_refresh_token = self.keys.seal(tokens.refresh, row.id, "refresh")
+        row.key_id = key_id
+        row.encrypted_access_token = self.keys.seal(
+            tokens.access, row.id, "access", key_id=key_id
+        )
+        row.encrypted_refresh_token = self.keys.seal(
+            tokens.refresh, row.id, "refresh", key_id=key_id
+        )
         row.access_expires_at = started + timedelta(seconds=tokens.lifetime)
 
-    def _locked(self, db: Session, handle: str) -> tuple[BrowserSession, datetime]:
-        row = db.scalar(
-            select(BrowserSession)
-            .where(BrowserSession.token_digest == _digest(handle))
-            .with_for_update()
-        )
+    def _locked(
+        self, db: Session, lookup: ColumnElement[bool]
+    ) -> tuple[BrowserSession, datetime]:
+        row = db.scalar(select(BrowserSession).where(lookup).with_for_update())
         now = database_now(db)
         if (
             row is None
@@ -298,14 +327,41 @@ class BrowserSessions:
     def authenticate(self, handle: str) -> AuthenticatedSession:
         if not _OPAQUE.fullmatch(handle):
             raise SessionRejected("Invalid session")
+        lookup = BrowserSession.token_digest == _digest(handle)
+        check = self._access(lookup, handle=handle)
+        try:
+            self.oauth.validate_session(check.access, check.subject)
+        except OAuthRejected:
+            raise SessionRejected("Provider session requires a new login") from None
+        # Local authority may change while the provider call is in flight.
         with Session(self.engine) as db, db.begin():
-            row, now = self._locked(db, handle)
+            row, now = self._locked(db, lookup)
+            if row.version != check.version or now >= row.access_expires_at:
+                raise ProviderUnavailable("Session changed during online check")
+            return AuthenticatedSession(
+                row.id, row.version, self._info(db, row, handle, now)
+            )
+
+    def task_credential(self, session_id: UUID, user_id: UUID) -> TaskCredential:
+        """Resolve a bound session without a cookie or an idle-lifetime extension."""
+        lookup = (BrowserSession.id == session_id) & (BrowserSession.user_id == user_id)
+        check = self._access(lookup)
+        return TaskCredential(
+            TaskSession(session_id, user_id, check.version),
+            check.access,
+            check.subject,
+            check.provider_session_id,
+        )
+
+    def _access(
+        self, lookup: ColumnElement[bool], *, handle: str | None = None
+    ) -> _OnlineCheck:
+        with Session(self.engine) as db, db.begin():
+            row, now = self._locked(db, lookup)
             self._identity(db, row)
-            attempt: _Refresh | None = None
-            check: _OnlineCheck | None = None
             if now < row.access_expires_at:
-                check = self._online_check(row)
-            elif (
+                return self._online_check(row)
+            if (
                 row.refresh_started_at is None
                 and row.encrypted_refresh_token is not None
             ):
@@ -323,23 +379,11 @@ class BrowserSessions:
             else:
                 row.revoked_at = now
                 row.version += 1
-        if attempt is not None:
-            check = self._refresh(handle, attempt)
-        if check is None:
+                revoke_grants(db, DelegationGrant.session_id == row.id, now)
+                attempt = None
+        if attempt is None:
             raise SessionRejected("Session requires a new login")
-        try:
-            self.oauth.validate_session(check.access, check.subject)
-        except OAuthRejected:
-            raise SessionRejected("Provider session requires a new login") from None
-        # The provider call runs outside the transaction. Recheck local authority
-        # so a concurrent refresh or logout cannot make the result stale.
-        with Session(self.engine) as db, db.begin():
-            row, now = self._locked(db, handle)
-            if row.version != check.version or now >= row.access_expires_at:
-                raise ProviderUnavailable("Session changed during online check")
-            return AuthenticatedSession(
-                row.id, row.version, self._info(db, row, handle, now)
-            )
+        return self._refresh(attempt, handle=handle)
 
     def recheck(
         self,
@@ -359,17 +403,28 @@ class BrowserSessions:
             for_write=for_write,
         )
 
-    def check_task_session(self, session_id: UUID, user_id: UUID) -> TaskSession:
-        """Prove the bound browser session online without refreshing or extending it."""
-        with Session(self.engine) as db, db.begin():
-            row = db.get(BrowserSession, session_id)
-            if row is None:
-                raise SessionRejected("Task session unavailable")
-            proof = TaskSession(session_id, user_id, row.version)
-            self.recheck_task_session(db, proof)
-            check = self._online_check(row)
+    def check_task_session(
+        self, session_id: UUID, user_id: UUID, *, refresh: bool = False
+    ) -> TaskSession:
+        """Prove the bound browser session online without extending its idle lifetime."""
+        if refresh:
+            credential = self.task_credential(session_id, user_id)
+            proof, access, subject = (
+                credential.proof,
+                credential.access,
+                credential.subject,
+            )
+        else:
+            with Session(self.engine) as db, db.begin():
+                row = db.get(BrowserSession, session_id)
+                if row is None:
+                    raise SessionRejected("Task session unavailable")
+                proof = TaskSession(session_id, user_id, row.version)
+                self.recheck_task_session(db, proof)
+                check = self._online_check(row)
+                access, subject = check.access, check.subject
         try:
-            self.oauth.validate_session(check.access, check.subject)
+            self.oauth.validate_session(access, subject)
         except OAuthRejected:
             raise SessionRejected("Provider session requires a new login") from None
         return proof
@@ -387,6 +442,7 @@ class BrowserSessions:
             BrowserSession,
             proof.session_id,
             with_for_update={"read": True} if for_write else None,
+            populate_existing=for_write,
             options=[
                 load_only(
                     BrowserSession.revoked_at,
@@ -440,16 +496,17 @@ class BrowserSessions:
             row.version,
             self.keys.open(row.encrypted_access_token, row.id, "access", row.key_id),
             row.keycloak_sub,
+            row.keycloak_sid,
         )
 
-    def _refresh(self, handle: str, attempt: _Refresh) -> _OnlineCheck:
+    def _refresh(self, attempt: _Refresh, *, handle: str | None) -> _OnlineCheck:
         # Persist the reservation before releasing the row lock. A crash or ambiguous
         # exchange must never cause another process to send the same refresh token.
         try:
             tokens = self.oauth.refresh(attempt.token)
         except (OAuthRejected, ProviderUnavailable, InvalidIdentity) as error:
             with Session(self.engine) as db, db.begin():
-                db.execute(
+                revoked = db.scalar(
                     update(BrowserSession)
                     .where(
                         BrowserSession.id == attempt.session_id,
@@ -459,21 +516,29 @@ class BrowserSessions:
                         revoked_at=func.clock_timestamp(),
                         version=BrowserSession.version + 1,
                     )
+                    .returning(BrowserSession.id)
                 )
+                if revoked is not None:
+                    revoke_grants(
+                        db, DelegationGrant.session_id == revoked, database_now(db)
+                    )
             if isinstance(error, OAuthRejected):
                 raise SessionRejected("Session requires a new login") from None
             raise ProviderUnavailable("Session refresh failed") from None
 
         with Session(self.engine) as db, db.begin():
-            row, now = self._locked(db, handle)
+            row, now = self._locked(db, BrowserSession.id == attempt.session_id)
             if (
                 row.version != attempt.version
                 or now >= attempt.started + REFRESH_ATTEMPT_AGE
                 or now >= attempt.started + timedelta(seconds=tokens.lifetime)
             ):
                 raise SessionRejected("Session refresh expired")
-            self._store_tokens(row, tokens, attempt.started)
-            row.csrf_digest = _digest(self.keys.csrf(handle, row.key_id))
+            # Background refresh has no browser handle to rotate the CSRF binding.
+            key_id = row.key_id if handle is None else self.keys.active
+            self._store_tokens(row, tokens, attempt.started, key_id=key_id)
+            if handle is not None:
+                row.csrf_digest = _digest(self.keys.csrf(handle, key_id))
             row.refresh_started_at = None
             row.version += 1
             return self._online_check(row)
@@ -486,11 +551,12 @@ class BrowserSessions:
         if origins != [self.oauth.origin] or len(csrf_tokens) != 1:
             raise WriteForbidden("Origin and CSRF token required")
         with Session(self.engine, expire_on_commit=False) as db, db.begin():
-            row, now = self._locked(db, handle)
+            row, now = self._locked(db, BrowserSession.token_digest == _digest(handle))
             self._check_write(origins, csrf_tokens, row.csrf_digest)
-            # Delegated authority must resolve this live session at use time.
             row.revoked_at = now
             row.version += 1
+            db.flush()
+            revoke_grants(db, DelegationGrant.session_id == row.id, now)
 
         if row.encrypted_refresh_token is not None:
             try:

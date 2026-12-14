@@ -29,6 +29,7 @@ _TRANSITIONS = {
         TaskState.EXPIRED,
     },
     TaskState.INTERPRETING: {
+        TaskState.REAUTH_REQUIRED,
         TaskState.NEEDS_CLARIFICATION,
         TaskState.AWAITING_CONFIRMATION,
         TaskState.DENIED,
@@ -36,6 +37,7 @@ _TRANSITIONS = {
         TaskState.EXPIRED,
     },
     TaskState.NEEDS_CLARIFICATION: {
+        TaskState.REAUTH_REQUIRED,
         TaskState.INTERPRETING,
         TaskState.CANCELLED,
         TaskState.EXPIRED,
@@ -47,6 +49,7 @@ _TRANSITIONS = {
         TaskState.EXPIRED,
     },
     TaskState.INVESTIGATING: {
+        TaskState.REAUTH_REQUIRED,
         TaskState.AWAITING_APPROVAL,
         TaskState.READY,
         TaskState.DENIED,
@@ -70,6 +73,7 @@ _TRANSITIONS = {
         TaskState.EXPIRED,
     },
     TaskState.REAUTH_REQUIRED: {
+        TaskState.INTERPRETING,
         TaskState.INVESTIGATING,
         TaskState.EXPIRED,
         TaskState.CANCELLED,

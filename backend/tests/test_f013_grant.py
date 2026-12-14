@@ -89,7 +89,7 @@ def _access_records(task: TicketStatus) -> list[Outbox]:
         )
 
 
-def _no_commit(task: TicketStatus) -> None:
+def _no_commit(task: TicketStatus, *, approval_version: int = 1) -> None:
     with Session(local_app_engine("latch_migration")) as db:
         current = db.get(AccessTask, task.task_id)
         assert (
@@ -107,7 +107,7 @@ def _no_commit(task: TicketStatus) -> None:
             select(ApprovalDecision).where(ApprovalDecision.task_id == task.task_id)
         )
         if decision is not None:
-            assert decision.consumed_at is None and decision.version == 1
+            assert decision.consumed_at is None and decision.version == approval_version
     events, head = _snapshot()
     verify_chain(events, head)
     assert not any(

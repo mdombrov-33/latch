@@ -32,6 +32,8 @@ _TASK_EVENTS = (
     "access_ready",
     "access_granted",
     "task_recovered",
+    "task_reauth_required",
+    "task_reauthenticated",
 )
 
 

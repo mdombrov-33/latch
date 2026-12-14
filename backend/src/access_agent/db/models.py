@@ -785,6 +785,86 @@ class ApprovalDecision(Base):
     version: Mapped[int] = mapped_column(server_default=text("1"))
 
 
+class DelegationGrant(Base):
+    __tablename__ = "delegation_grants"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["task_id", "subject_id"],
+            [f"{APP_SCHEMA}.tasks.id", f"{APP_SCHEMA}.tasks.requester_id"],
+            name="fk_delegation_task_requester",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["intent_id", "task_id", "intent_hash", "resource_version"],
+            [
+                f"{APP_SCHEMA}.intents.{column}"
+                for column in ("id", "task_id", "canonical_hash", "resource_version")
+            ],
+            name="fk_delegation_intent_binding",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "octet_length(handle_digest) = 32 AND octet_length(token_digest) = 32",
+            name="ck_delegation_digests",
+        ),
+        CheckConstraint(
+            "expires_at > issued_at AND expires_at <= issued_at + interval '5 minutes' "
+            "AND (revoked_at IS NULL OR revoked_at >= issued_at)",
+            name="ck_delegation_lifetime",
+        ),
+        CheckConstraint(
+            "actor_client = 'access-worker' AND audience = 'access-mcp' "
+            "AND task_version >= 1 AND policy_version ~ '^[a-z0-9][a-z0-9.-]{0,31}$'",
+            name="ck_delegation_identity",
+        ),
+        CheckConstraint(
+            "(scopes = '[\"mcp_catalog\"]'::jsonb AND intent_id IS NULL "
+            "AND intent_version IS NULL AND intent_hash IS NULL "
+            "AND resource_id IS NULL AND resource_version IS NULL) "
+            "OR (scopes IN ('[\"mcp_inspect\"]'::jsonb, '[\"mcp_search\"]'::jsonb, "
+            "'[\"mcp_grant\"]'::jsonb) AND intent_id IS NOT NULL "
+            "AND intent_version IS NOT NULL AND intent_version >= 1 "
+            "AND intent_hash IS NOT NULL AND resource_id IS NOT NULL "
+            "AND resource_version IS NOT NULL)",
+            name="ck_delegation_scope",
+        ),
+        Index("ix_delegation_task", "task_id"),
+        Index("ix_delegation_session", "session_id"),
+        Index("ix_delegation_expiry", "expires_at"),
+    )
+
+    handle_digest: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    token_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    subject_id: Mapped[UUID]
+    actor_client: Mapped[str] = mapped_column(Text)
+    task_id: Mapped[UUID]
+    task_version: Mapped[int]
+    intent_id: Mapped[UUID | None]
+    intent_version: Mapped[int | None]
+    intent_hash: Mapped[str | None] = mapped_column(Text)
+    resource_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.resources.id",
+            name="fk_delegation_resource",
+            ondelete="RESTRICT",
+        )
+    )
+    resource_version: Mapped[int | None]
+    session_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.sessions.id",
+            name="fk_delegation_session",
+            ondelete="RESTRICT",
+        )
+    )
+    audience: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[list[str]] = mapped_column(JSONB)
+    policy_version: Mapped[str] = mapped_column(Text)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Effect(Base):
     __tablename__ = "effects"
     __table_args__ = (

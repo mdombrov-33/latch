@@ -41,6 +41,7 @@ from access_agent.runtime.controls import Capability, Controls, controls
 from access_agent.runtime.reliability import Dependency, reliability
 from access_agent.tickets.service import (
     TicketConflict,
+    TicketService,
     current_intent,
     signal_task,
     transition_task,
@@ -247,7 +248,7 @@ class GrantService:
         )
         return replace(snapshot, policy=policy, reviewer_version=reviewer_version)
 
-    def _proof(self, task_id: UUID) -> TaskSession:
+    def _proof(self, task_id: UUID, *, refresh: bool = False) -> TaskSession:
         # The worker receives only a task ID and observed READY version. Authority
         # comes from the bound session and persisted intent, not from job payloads.
         with workflow_transaction(self.sessions.engine, write=False) as db:
@@ -255,7 +256,7 @@ class GrantService:
             if task is None or task.session_id is None:
                 raise SessionRejected("Task session unavailable")
             session_id, user_id = task.session_id, task.requester_id
-        return self.sessions.check_task_session(session_id, user_id)
+        return self.sessions.check_task_session(session_id, user_id, refresh=refresh)
 
     def lookup_receipt(self, task_id: UUID, expected: int) -> GrantReceipt | None:
         """Check the exact effect key and fingerprint through a read-only transaction."""
@@ -269,7 +270,11 @@ class GrantService:
             return _receipt(db, binding)
 
     def grant(self, task_id: UUID, expected: int) -> GrantReceipt:
-        proof = self._proof(task_id)
+        try:
+            proof = self._proof(task_id, refresh=True)
+        except SessionRejected:
+            TicketService(self.sessions).pause_for_reauth(task_id, expected)
+            raise
         with workflow_transaction(self.sessions.engine, write=False) as db:
             binding, _ = self._binding(db, task_id, expected, proof, lock=False)
             previous = _receipt(db, binding)

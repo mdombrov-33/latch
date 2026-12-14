@@ -1,0 +1,27 @@
+{
+  "feature": "F021",
+  "run_id": "F021-72ac173c7a96",
+  "at": "2026-12-14T13:03:40+00:00",
+  "spec_sha256": "989a4c26425dcb2f1ac6621063fd94279b2bf967b70a545046eb5db726fc2126",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f021_delegation.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 4.458,
+      "log_sha256": "40eee62e242d75b5cb13fa5b455f742bb7553dbb02fefdfb7cc7c91ddbe091f1"
+    }
+  ],
+  "passing": true
+}

@@ -151,3 +151,9 @@ def confirm(request: Request, ticket_id: UUID, body: ConfirmTicket) -> JSONRespo
 def cancel(request: Request, ticket_id: UUID, body: TaskVersion) -> JSONResponse:
     service, session = _authorize(request, write=True)
     return _respond(service.cancel(session, ticket_id, body.expected_version))
+
+
+@router.post("/{ticket_id}/reauth", response_model=TicketStatus, status_code=202)
+def reauth(request: Request, ticket_id: UUID, body: TaskVersion) -> JSONResponse:
+    service, session = _authorize(request, write=True)
+    return _respond(service.reauth(session, ticket_id, body.expected_version), 202)

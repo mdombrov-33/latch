@@ -5,13 +5,13 @@ Q006–Q009, Q016–Q018, Q025, Q032. DBOS workflow ID = task UUID; persisted do
 | State | Allowed transition and authority |
 |---|---|
 | RECEIVED | → INTERPRETING worker; → CANCELLED owner; → EXPIRED at deadline |
-| INTERPRETING | → NEEDS_CLARIFICATION or AWAITING_CONFIRMATION via validated intent proposal; → DENIED unsupported; → FAILED budget/error; → EXPIRED at deadline |
-| NEEDS_CLARIFICATION | → INTERPRETING owner clarification; → CANCELLED/EXPIRED |
+| INTERPRETING | → NEEDS_CLARIFICATION or AWAITING_CONFIRMATION via validated intent proposal; → REAUTH_REQUIRED if bound session is invalid; → DENIED unsupported; → FAILED budget/error; → EXPIRED at deadline |
+| NEEDS_CLARIFICATION | → INTERPRETING owner clarification; → REAUTH_REQUIRED if bound session is invalid; → CANCELLED/EXPIRED |
 | AWAITING_CONFIRMATION | → INVESTIGATING owner exact version/hash confirm; changed content → INTERPRETING new intent version; → CANCELLED/EXPIRED |
-| INVESTIGATING | → AWAITING_APPROVAL or READY from OPA+guard; → DENIED / SECURITY_HOLD / FAILED; → EXPIRED at deadline |
+| INVESTIGATING | → AWAITING_APPROVAL or READY from OPA+guard; → REAUTH_REQUIRED if bound session is invalid; → DENIED / SECURITY_HOLD / FAILED; → EXPIRED at deadline |
 | AWAITING_APPROVAL | → READY independent valid approval; → DENIED explicit rejection; → INVESTIGATING if expired/changed policy/evidence; → CANCELLED/EXPIRED |
 | READY | → EXECUTING deterministic authorization+execution claim; → REAUTH_REQUIRED invalid requester session; → SECURITY_HOLD/INVESTIGATING if state changed; → CANCELLED/EXPIRED before claim |
-| REAUTH_REQUIRED | → INVESTIGATING on authenticated same requester rebind; invalidate prior task grants and recheck all approvals/current eligibility; → EXPIRED/CANCELLED |
+| REAUTH_REQUIRED | → INVESTIGATING for a confirmed intent or INTERPRETING for an unconfirmed request on explicit same-requester rebind; invalidate prior task grants and approvals; → EXPIRED/CANCELLED |
 | SECURITY_HOLD | → INVESTIGATING explicit admin recovery, only with still valid confirmed intent and fresh checks; → DENIED/CANCELLED/EXPIRED |
 | EXECUTING | → COMPLETED committed effect+audit; → READY on proven no effect and retryable bounded failure; → SECURITY_HOLD uncertain effect, reconcile idempotency; → DENIED if pre-effect authoritative policy denial |
 | COMPLETED/DENIED/CANCELLED/FAILED/EXPIRED | terminal; no transition; new ticket for renew/retry |

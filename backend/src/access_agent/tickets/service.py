@@ -6,11 +6,20 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, select, text, tuple_
+from sqlalchemy import insert, select, text, tuple_, update
 from sqlalchemy.orm import Session, load_only
 
 from access_agent.db.audit import AuditEntry, append_audit
-from access_agent.db.models import AccessTask, Intent, Outbox, Resource, Ticket, User
+from access_agent.db.models import (
+    AccessTask,
+    ApprovalDecision,
+    DelegationGrant,
+    Intent,
+    Outbox,
+    Resource,
+    Ticket,
+    User,
+)
 from access_agent.db.transactions import workflow_transaction
 from access_agent.domain.intent import (
     CanonicalIntent,
@@ -24,6 +33,7 @@ from access_agent.domain.task import (
     TaskSnapshot,
     TaskState,
 )
+from access_agent.identity.grant_records import revoke_grants
 from access_agent.identity.sessions import (
     AuthenticatedSession,
     BrowserSessions,
@@ -145,6 +155,7 @@ def _resource(
                 | (Resource.department_id == owner.department_id)
             ),
         )
+        .execution_options(populate_existing=lock)
         .options(
             # Drafts and previews have no use for the protected body.
             load_only(
@@ -203,14 +214,19 @@ def signal_task(
 
 
 def _audit(
-    db: Session, task: AccessTask, action: str, intent: Intent | None = None
+    db: Session,
+    task: AccessTask,
+    action: str,
+    intent: Intent | None = None,
+    *,
+    service: bool = False,
 ) -> UUID:
     db.flush()
     return append_audit(
         db.connection(),
         AuditEntry(
-            actor_kind="user",
-            actor_id=task.requester_id,
+            actor_kind="service" if service else "user",
+            actor_id="access-agent" if service else task.requester_id,
             subject_id=task.requester_id,
             action=action,
             target_type="intent" if intent else "task",
@@ -403,6 +419,7 @@ class TicketService:
             ticket.updated_at = now
             ticket.version += 1
             task.clarification_fields = None
+            revoke_grants(db, DelegationGrant.task_id == task.id, now)
             event_id = (
                 _audit(db, task, "intent_invalidated", old_intent)
                 if old_intent
@@ -460,8 +477,81 @@ class TicketService:
             transition_task(task, TaskState.INVESTIGATING, body.expected_version, now)
             intent.confirmed_at, intent.confirmed_by = now, owner.id
             task.session_id = session.session_id
+            revoke_grants(db, DelegationGrant.task_id == task.id, now)
             event_id = _audit(db, task, "intent_confirmed", intent)
             signal_task(db, task, "intent_confirmed", intent, event_id=event_id)
+            return ticket_status(task)
+
+    def pause_for_reauth(self, task_id: UUID, expected: int) -> None:
+        """Pause only the task version whose bound session was rejected."""
+        with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
+            task = db.get(AccessTask, task_id, with_for_update=True)
+            now = database_now(db)
+            if (
+                task is None
+                or task.version != expected
+                or now >= task.deadline_at
+                or task.state
+                not in {
+                    TaskState.INTERPRETING,
+                    TaskState.NEEDS_CLARIFICATION,
+                    TaskState.INVESTIGATING,
+                    TaskState.READY,
+                }
+            ):
+                return
+            control.require(task.control_epoch)
+            transition_task(task, TaskState.REAUTH_REQUIRED, expected, now)
+            revoke_grants(db, DelegationGrant.task_id == task.id, now)
+            event_id = _audit(db, task, "task_reauth_required", service=True)
+            signal_task(db, task, "task_reauth_required", event_id=event_id)
+
+    def reauth(
+        self, session: AuthenticatedSession, ticket_id: UUID, expected: int
+    ) -> TicketStatus:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
+            owner, _, task, deadline = self._owned(db, session, ticket_id, write=True)
+            control.require(task.control_epoch)
+            if (
+                task.state != TaskState.REAUTH_REQUIRED
+                or task.session_id == session.session_id
+            ):
+                raise TicketConflict
+            intent = current_intent(db, task)
+            confirmed = False
+            if (
+                intent is not None
+                and intent.confirmed_at is not None
+                and intent.confirmed_by == owner.id
+            ):
+                confirmed = True
+                resource = _resource(db, intent.resource_id, owner, lock=True)
+                if resource is None or resource.version != intent.resource_version:
+                    raise TicketConflict
+            now = database_now(db)
+            if now >= deadline:
+                raise SessionRejected("Session expired during reauthentication")
+            if now >= task.deadline_at:
+                raise TicketConflict
+            target = TaskState.INVESTIGATING if confirmed else TaskState.INTERPRETING
+            transition_task(task, target, expected, now)
+            task.session_id = session.session_id
+            task.clarification_fields = None
+            revoke_grants(db, DelegationGrant.task_id == task.id, now)
+            db.execute(
+                update(ApprovalDecision)
+                .where(
+                    ApprovalDecision.task_id == task.id,
+                    ApprovalDecision.decision == "approved",
+                    ApprovalDecision.consumed_at.is_(None),
+                    ApprovalDecision.invalidated_at.is_(None),
+                )
+                .values(invalidated_at=now, version=ApprovalDecision.version + 1)
+            )
+            event_id = _audit(db, task, "task_reauthenticated")
+            signal_task(db, task, "task_reauthenticated", event_id=event_id)
             return ticket_status(task)
 
     def cancel(
@@ -472,6 +562,7 @@ class TicketService:
             previous = task.state
             now = database_now(db)
             transition_task(task, TaskState.CANCELLED, expected, now)
+            revoke_grants(db, DelegationGrant.task_id == task.id, now)
             task.clarification_fields = None
             intent = (
                 current_intent(db, task)
