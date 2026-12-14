@@ -80,7 +80,7 @@ def broker(interpreter: TicketService, opa: PolicyClient) -> TaskGrantBroker:
 def consumer(
     interpreter: TicketService, verifier: DelegatedTokenVerifier, opa: PolicyClient
 ) -> TaskGrantVerifier:
-    return TaskGrantVerifier(interpreter.sessions, verifier, opa)
+    return TaskGrantVerifier(interpreter.sessions.engine, verifier, opa)
 
 
 def _authorize(
@@ -204,7 +204,7 @@ def test_exact_credential_task_resource_and_policy_binding(
             )
 
         changed = TaskGrantVerifier(
-            consumer.sessions,
+            consumer.engine,
             consumer.tokens,
             PolicyClient(consumer.policy.origin, "other-policy", allow_local_http=True),
         )

@@ -207,3 +207,24 @@ allowed if {
 	input.entitlement.resource_version == input.resource.version
 	entitlement_live
 }
+
+# The pre-confirmation grant has no intent. Its live task and stage are checked
+# by the MCP PEP before it constructs this worker-only policy input.
+allowed if {
+	input.action == "catalog.read"
+	input.task == null
+	input.actor.kind == "worker"
+	input.actor.client == "access-worker"
+	input.actor.human == null
+	input.actor.task_id != null
+	input.actor.scopes == ["catalog.read"]
+}
+
+allowed if {
+	input.action == "resource.inspect"
+	task_worker
+	confirmed_task
+	input.task.state == "INVESTIGATING"
+	valid_request
+	input.resource.risk in {"low", "moderate"}
+}

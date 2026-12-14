@@ -2,9 +2,7 @@
 
 import json
 import os
-import re
 from functools import cache
-from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -19,6 +17,7 @@ from access_agent.identity.keycloak import (
     InvalidIdentity,
     KeycloakIdentity,
 )
+from access_agent.identity.local import read_local_secret
 from access_agent.identity.oauth import (
     LOCAL_ORIGIN,
     BrowserOAuth,
@@ -42,16 +41,6 @@ LOGIN_COOKIE = "__Host-access_login"
 _HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
-def _local_env(filename: str, key: str) -> str:
-    path = Path(__file__).resolve().parents[4] / ".local" / filename
-    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
-        raise ValueError("Missing private local BFF configuration")
-    value = dict(line.split("=", 1) for line in path.read_text().splitlines())[key]
-    if not re.fullmatch(r"[0-9a-f]{64}", value):
-        raise ValueError("Expected generated local BFF credential")
-    return value
-
-
 @cache
 def _sessions() -> BrowserSessions:
     try:
@@ -59,9 +48,9 @@ def _sessions() -> BrowserSessions:
             oauth = BrowserOAuth(
                 KeycloakIdentity(LOCAL_ISSUER, allow_local_http=True),
                 LOCAL_ORIGIN,
-                _local_env("keycloak.env", "KC_LAB_BFF_SECRET"),
+                read_local_secret("keycloak.env", "KC_LAB_BFF_SECRET"),
             )
-            key = bytes.fromhex(_local_env("sessions.env", "LATCH_SESSION_KEY"))
+            key = bytes.fromhex(read_local_secret("sessions.env", "LATCH_SESSION_KEY"))
             return BrowserSessions(
                 local_app_engine("latch_app"),
                 oauth,

@@ -50,7 +50,7 @@ class CatalogItem(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
-class _Candidate:
+class CatalogCandidate:
     scope: ResourceScope
     name: str
 
@@ -141,7 +141,7 @@ class ResourceConsumer:
     def catalog(self, authenticated: AuthenticatedSession) -> list[CatalogItem]:
         with self._snapshot() as db:
             subject, department_id, _ = self._subject(db, authenticated)
-            candidates = _candidates(db, department_id)
+            candidates = catalog_candidates(db, department_id)
             now = database_now(db)
 
         visible = [
@@ -155,7 +155,10 @@ class ResourceConsumer:
 
         with self._snapshot() as db:
             current, department_id, deadline = self._subject(db, authenticated)
-            if current != subject or _candidates(db, department_id) != candidates:
+            if (
+                current != subject
+                or catalog_candidates(db, department_id) != candidates
+            ):
                 raise PolicyUnavailable("Catalog authority changed during evaluation")
             if database_now(db) >= deadline:
                 raise SessionRejected("Session expired during authorization")
@@ -229,8 +232,8 @@ def catalog_projection(
     )
 
 
-def catalog_candidate(row: Resource, department: str | None) -> _Candidate:
-    return _Candidate(
+def catalog_candidate(row: Resource, department: str | None) -> CatalogCandidate:
+    return CatalogCandidate(
         ResourceScope.model_validate(
             {
                 "id": row.id,
@@ -247,7 +250,9 @@ def catalog_candidate(row: Resource, department: str | None) -> _Candidate:
     )
 
 
-def _candidates(db: Session, department_id: UUID | None) -> list[_Candidate]:
+def catalog_candidates(
+    db: Session, department_id: UUID | None
+) -> list[CatalogCandidate]:
     rows = db.execute(
         catalog_projection(department_id).order_by(Resource.slug).limit(65)
     ).all()

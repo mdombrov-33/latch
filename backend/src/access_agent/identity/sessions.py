@@ -281,33 +281,10 @@ class BrowserSessions:
             raise SessionRejected("Session expired or unavailable")
         return row, now
 
-    def _identity(
-        self, db: Session, row: BrowserSession
-    ) -> tuple[User, tuple[str, ...]]:
-        records = db.execute(
-            select(User, UserRole.role)
-            .join(UserRole, UserRole.user_id == User.id)
-            .where(
-                User.id == row.user_id,
-                User.issuer == self.oauth.identity.issuer,
-                User.subject == row.keycloak_sub,
-                User.active,
-                User.version == row.user_version,
-            )
-            .order_by(UserRole.role)
-        ).all()
-        if not records:
-            raise SessionRejected("Session identity unavailable")
-        user = records[0][0]
-        roles = tuple(role for _, role in records)
-        if user.department_id is None and {"employee", "manager"}.intersection(roles):
-            raise SessionRejected("Session department unavailable")
-        return user, roles
-
     def _info(
         self, db: Session, row: BrowserSession, handle: str, now: datetime
     ) -> SessionInfo:
-        user, roles = self._identity(db, row)
+        user, roles = session_identity(db, row, self.oauth.identity.issuer)
         csrf = self.keys.csrf(handle, row.key_id)
         if not compare_digest(_digest(csrf), row.csrf_digest):
             raise SessionRejected("Invalid session binding")
@@ -358,7 +335,7 @@ class BrowserSessions:
     ) -> _OnlineCheck:
         with Session(self.engine) as db, db.begin():
             row, now = self._locked(db, lookup)
-            self._identity(db, row)
+            session_identity(db, row, self.oauth.identity.issuer)
             if now < row.access_expires_at:
                 return self._online_check(row)
             if (
@@ -432,45 +409,9 @@ class BrowserSessions:
     def recheck_task_session(
         self, db: Session, proof: TaskSession, *, for_write: bool = False
     ) -> tuple[User, tuple[str, ...], datetime]:
-        """Lock the local identity and session before applying a checked effect."""
-        if for_write:
-            db.execute(
-                text("SELECT access_agent.lock_ticket_requester(:id)"),
-                {"id": proof.user_id},
-            )
-        row = db.get(
-            BrowserSession,
-            proof.session_id,
-            with_for_update={"read": True} if for_write else None,
-            populate_existing=for_write,
-            options=[
-                load_only(
-                    BrowserSession.revoked_at,
-                    BrowserSession.version,
-                    BrowserSession.idle_expires_at,
-                    BrowserSession.absolute_expires_at,
-                    BrowserSession.access_expires_at,
-                    BrowserSession.user_id,
-                    BrowserSession.keycloak_sub,
-                    BrowserSession.user_version,
-                    raiseload=True,
-                )
-            ],
+        return recheck_task_session(
+            db, proof, self.oauth.identity.issuer, lock=for_write
         )
-        if (
-            row is None
-            or row.revoked_at is not None
-            or row.version != proof.version
-            or row.user_id != proof.user_id
-        ):
-            raise SessionRejected("Session changed during authorization")
-        deadline = min(
-            row.idle_expires_at, row.absolute_expires_at, row.access_expires_at
-        )
-        if database_now(db) >= deadline:
-            raise SessionRejected("Session expired during authorization")
-        user, roles = self._identity(db, row)
-        return user, roles, deadline
 
     def validate_write(
         self,
@@ -567,3 +508,69 @@ class BrowserSessions:
             except ProviderUnavailable:
                 # Local revocation has already committed, including during IdP failure.
                 pass
+
+
+def session_identity(
+    db: Session, row: BrowserSession, issuer: str
+) -> tuple[User, tuple[str, ...]]:
+    records = db.execute(
+        select(User, UserRole.role)
+        .join(UserRole, UserRole.user_id == User.id)
+        .where(
+            User.id == row.user_id,
+            User.issuer == issuer,
+            User.subject == row.keycloak_sub,
+            User.active,
+            User.version == row.user_version,
+        )
+        .order_by(UserRole.role)
+    ).all()
+    if not records:
+        raise SessionRejected("Session identity unavailable")
+    user = records[0][0]
+    roles = tuple(role for _, role in records)
+    if user.department_id is None and {"employee", "manager"}.intersection(roles):
+        raise SessionRejected("Session department unavailable")
+    return user, roles
+
+
+def recheck_task_session(
+    db: Session, proof: TaskSession, issuer: str, *, lock: bool
+) -> tuple[User, tuple[str, ...], datetime]:
+    """Lock the local identity and session before applying a checked effect."""
+    if lock:
+        db.execute(
+            text("SELECT access_agent.lock_ticket_requester(:id)"),
+            {"id": proof.user_id},
+        )
+    row = db.get(
+        BrowserSession,
+        proof.session_id,
+        with_for_update={"read": True} if lock else None,
+        populate_existing=lock,
+        options=[
+            load_only(
+                BrowserSession.revoked_at,
+                BrowserSession.version,
+                BrowserSession.idle_expires_at,
+                BrowserSession.absolute_expires_at,
+                BrowserSession.access_expires_at,
+                BrowserSession.user_id,
+                BrowserSession.keycloak_sub,
+                BrowserSession.user_version,
+                raiseload=True,
+            )
+        ],
+    )
+    if (
+        row is None
+        or row.revoked_at is not None
+        or row.version != proof.version
+        or row.user_id != proof.user_id
+    ):
+        raise SessionRejected("Session changed during authorization")
+    deadline = min(row.idle_expires_at, row.absolute_expires_at, row.access_expires_at)
+    if database_now(db) >= deadline:
+        raise SessionRejected("Session expired during authorization")
+    user, roles = session_identity(db, row, issuer)
+    return user, roles, deadline

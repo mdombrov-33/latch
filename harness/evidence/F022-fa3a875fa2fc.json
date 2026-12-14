@@ -1,0 +1,27 @@
+{
+  "feature": "F022",
+  "run_id": "F022-fa3a875fa2fc",
+  "at": "2026-12-14T13:22:15+00:00",
+  "spec_sha256": "9e393b802befd4372cf12ac2c9069521b1a188d5679017e1e860af8d7e7f2a46",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f022_mcp.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 7.35,
+      "log_sha256": "340876460a042c50d620bd6585910a6dfdf4b11e4e6ec7a5fb76aca370ff428f"
+    }
+  ],
+  "passing": true
+}

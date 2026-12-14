@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 Action = Literal[
     "catalog.read",
+    "resource.inspect",
     "ticket.read",
     "ticket.confirm",
     "approval.decide",

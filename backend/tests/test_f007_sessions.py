@@ -23,8 +23,9 @@ from access_agent.db.local import local_app_engine
 from access_agent.db.models import BrowserSession, LoginTransaction, User
 from access_agent.db.seed import seed_catalog
 from access_agent.identity.keycloak import BFF_CLIENT_ID, LOCAL_ISSUER, DelegatedScope
+from access_agent.identity.local import read_local_secret
 from access_agent.identity.oauth import LOCAL_ORIGIN
-from access_agent.identity.routes import LOGIN_COOKIE, SESSION_COOKIE, _local_env
+from access_agent.identity.routes import LOGIN_COOKIE, SESSION_COOKIE
 from access_agent.identity.sessions import SessionKeys
 
 _CALLBACK = f"{LOCAL_ORIGIN}/auth/callback"
@@ -161,7 +162,7 @@ def _row(handle: str) -> BrowserSession:
 
 
 def _provider_tokens(row: BrowserSession) -> tuple[str, str]:
-    key = bytes.fromhex(_local_env("sessions.env", "LATCH_SESSION_KEY"))
+    key = bytes.fromhex(read_local_secret("sessions.env", "LATCH_SESSION_KEY"))
     keys = SessionKeys("local", {"local": key})
     refresh = row.encrypted_refresh_token
     assert refresh is not None

@@ -8,7 +8,7 @@ from hmac import compare_digest
 from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from access_agent.db.audit import AuditEntry, append_audit
@@ -39,6 +39,7 @@ from access_agent.identity.sessions import (
     SessionRejected,
     TaskSession,
     database_now,
+    recheck_task_session,
 )
 from access_agent.policy.client import PolicyClient
 from access_agent.runtime.controls import Capability, Controls, controls
@@ -239,14 +240,23 @@ class TaskGrantBroker:
         return DispatchAuthority(handle, subject.token, actor.token)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class LiveGrant:
+    owner: User
+    roles: tuple[str, ...]
+    task: AccessTask
+    intent: Intent | None
+    control_epoch: int
+
+
 class TaskGrantVerifier:
     def __init__(
         self,
-        sessions: BrowserSessions,
+        engine: Engine,
         tokens: DelegatedTokenVerifier,
         policy: PolicyClient,
     ) -> None:
-        self.sessions = sessions
+        self.engine = engine
         self.tokens = tokens
         self.policy = policy
 
@@ -264,7 +274,7 @@ class TaskGrantVerifier:
         if not _HANDLE.fullmatch(handle) or not 0 < len(subject_token) <= 16384:
             raise DelegationDenied("Invalid grant credentials")
         digest, token_digest = _digest(handle), _digest(subject_token)
-        with workflow_transaction(self.sessions.engine, write=False) as db:
+        with workflow_transaction(self.engine, write=False) as db:
             grant = db.get(DelegationGrant, digest)
             if (
                 grant is None
@@ -289,15 +299,15 @@ class TaskGrantVerifier:
         use = GrantUse(
             digest, token_digest, session, subject, actor, task_id, scope, resource_id
         )
-        with workflow_transaction(self.sessions.engine, write=True) as db:
+        with workflow_transaction(self.engine, write=True) as db:
             self.recheck(db, use)
         return use
 
-    def recheck(self, db: Session, use: GrantUse) -> None:
+    def recheck(self, db: Session, use: GrantUse) -> LiveGrant:
         """Hold local authority locks through the consumer's read or effect commit."""
         control = controls(db, lock=True)
-        owner, _, session_deadline = self.sessions.recheck_task_session(
-            db, use.session, for_write=True
+        owner, roles, session_deadline = recheck_task_session(
+            db, use.session, self.tokens.identity.issuer, lock=True
         )
         sid = db.scalar(
             select(BrowserSession.keycloak_sid).where(
@@ -353,3 +363,4 @@ class TaskGrantVerifier:
             grant.expires_at, session_deadline, task.deadline_at
         ) or now.timestamp() >= min(use.subject.expires_at, use.actor.expires_at):
             raise DelegationDenied("Grant authority expired")
+        return LiveGrant(owner, roles, task, intent, control.epoch)

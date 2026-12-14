@@ -69,6 +69,7 @@ input_schema := {
 					"items": {
 						"enum": [
 							"catalog.read",
+							"resource.inspect",
 							"ticket.read",
 							"ticket.confirm",
 							"approval.decide",
@@ -508,6 +509,7 @@ input_schema := {
 		"action": {
 			"enum": [
 				"catalog.read",
+				"resource.inspect",
 				"ticket.read",
 				"ticket.confirm",
 				"approval.decide",

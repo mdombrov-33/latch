@@ -9,6 +9,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "dbos>=3.7.0",
     "fastapi>=0.168.0",
+    "fastmcp>=4.2.9",
     "httpx2>=2.18.1",
     "joserfc>=1.8.0",
     "psycopg[binary]>=3.3.10",
