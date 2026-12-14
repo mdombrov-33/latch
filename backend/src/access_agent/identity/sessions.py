@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session, load_only
 
 from access_agent.db.models import BrowserSession, LoginTransaction, User, UserRole
@@ -335,12 +335,22 @@ class BrowserSessions:
             )
 
     def recheck(
-        self, db: Session, authenticated: AuthenticatedSession
+        self,
+        db: Session,
+        authenticated: AuthenticatedSession,
+        *,
+        for_write: bool = False,
     ) -> tuple[User, tuple[str, ...], datetime]:
-        """Resolve the same locally live session in the caller's read snapshot."""
+        """Revalidate local authority, locking user then session for mutations."""
+        if for_write:
+            db.execute(
+                text("SELECT access_agent.lock_ticket_requester(:id)"),
+                {"id": authenticated.info.user_id},
+            )
         row = db.get(
             BrowserSession,
             authenticated.session_id,
+            with_for_update={"read": True} if for_write else None,
             options=[
                 load_only(
                     BrowserSession.revoked_at,
@@ -359,6 +369,7 @@ class BrowserSessions:
             row is None
             or row.revoked_at is not None
             or row.version != authenticated.version
+            or row.user_id != authenticated.info.user_id
         ):
             raise SessionRejected("Session changed during authorization")
         deadline = min(

@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     LargeBinary,
     MetaData,
@@ -17,6 +18,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from access_agent.domain.task import TaskState
 
 APP_SCHEMA = "access_agent"
 
@@ -319,3 +322,142 @@ class BrowserSession(Base):
     refresh_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     csrf_digest: Mapped[bytes] = mapped_column(LargeBinary)
     version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    __table_args__ = (
+        UniqueConstraint("id", "requester_id", name="uq_tickets_id_requester"),
+        UniqueConstraint(
+            "requester_id", "client_request_id", name="uq_tickets_request_key"
+        ),
+        CheckConstraint("version >= 1", name="ck_tickets_version"),
+        CheckConstraint(
+            "char_length(sanitized_input) BETWEEN 1 AND 4000 "
+            "AND (clarification IS NULL OR char_length(clarification) BETWEEN 1 AND 4000)",
+            name="ck_tickets_text",
+        ),
+        CheckConstraint(
+            "(client_request_id IS NULL) = (request_fingerprint IS NULL) "
+            "AND (request_fingerprint IS NULL OR octet_length(request_fingerprint) = 32)",
+            name="ck_tickets_fingerprint",
+        ),
+        Index("ix_tickets_owner_created", "requester_id", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    requester_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id", name="fk_tickets_requester", ondelete="RESTRICT"
+        )
+    )
+    sanitized_input: Mapped[str] = mapped_column(Text)
+    clarification: Mapped[str | None] = mapped_column(Text)
+    client_request_id: Mapped[UUID | None]
+    request_fingerprint: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class AccessTask(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        UniqueConstraint("ticket_id", name="uq_tasks_ticket"),
+        UniqueConstraint("id", "requester_id", name="uq_tasks_id_requester"),
+        ForeignKeyConstraint(
+            ["ticket_id", "requester_id"],
+            [f"{APP_SCHEMA}.tickets.id", f"{APP_SCHEMA}.tickets.requester_id"],
+            name="fk_tasks_ticket_requester",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "state IN (" + ", ".join(f"'{state.value}'" for state in TaskState) + ")",
+            name="ck_tasks_state",
+        ),
+        CheckConstraint(
+            "version >= 1 AND (intent_version IS NULL OR intent_version >= 1)",
+            name="ck_tasks_versions",
+        ),
+        CheckConstraint("deadline_at > created_at", name="ck_tasks_lifetime"),
+        Index("ix_tasks_state_deadline", "state", "deadline_at"),
+        Index("ix_tasks_requester_state", "requester_id", "state"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    ticket_id: Mapped[UUID]
+    requester_id: Mapped[UUID]
+    session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.sessions.id", name="fk_tasks_session", ondelete="RESTRICT"
+        )
+    )
+    state: Mapped[str] = mapped_column(Text)
+    intent_version: Mapped[int | None]
+    version: Mapped[int] = mapped_column(server_default=text("1"))
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    failure_code: Mapped[str | None] = mapped_column(Text)
+    clarification_fields: Mapped[list[str] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Intent(Base):
+    __tablename__ = "intents"
+    __table_args__ = (
+        UniqueConstraint("task_id", "version", name="uq_intents_task_version"),
+        ForeignKeyConstraint(
+            ["task_id", "requester_id"],
+            [f"{APP_SCHEMA}.tasks.id", f"{APP_SCHEMA}.tasks.requester_id"],
+            name="fk_intents_task_requester",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "version >= 1 AND resource_version >= 1 AND duration_seconds > 0",
+            name="ck_intents_positive",
+        ),
+        CheckConstraint("permission IN ('read', 'use')", name="ck_intents_permission"),
+        CheckConstraint(
+            "char_length(justification) BETWEEN 1 AND 1000 "
+            "AND canonical_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_intents_content",
+        ),
+        CheckConstraint(
+            "(confirmed_at IS NULL AND confirmed_by IS NULL) OR "
+            "(confirmed_at IS NOT NULL AND confirmed_at >= created_at AND confirmed_by IS NOT NULL "
+            "AND confirmed_by = requester_id)",
+            name="ck_intents_confirmation",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    task_id: Mapped[UUID]
+    requester_id: Mapped[UUID]
+    version: Mapped[int]
+    resource_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.resources.id",
+            name="fk_intents_resource",
+            ondelete="RESTRICT",
+        )
+    )
+    resource_version: Mapped[int]
+    permission: Mapped[str] = mapped_column(Text)
+    duration_seconds: Mapped[int]
+    justification: Mapped[str] = mapped_column(Text)
+    canonical_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id", name="fk_intents_confirmer", ondelete="RESTRICT"
+        )
+    )

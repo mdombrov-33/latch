@@ -1,0 +1,27 @@
+{
+  "feature": "F011",
+  "run_id": "F011-93c168302e81",
+  "at": "2026-12-14T04:10:32+00:00",
+  "spec_sha256": "5dbe9a848fe105b14a348743bbf6b23b2fec6465fee0d2084dff6504c259d618",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f011_tickets.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 4.101,
+      "log_sha256": "63712a085e9072d200211134956de57a1e0b3cb0bd9518dcc6eabf9f69fa2f01"
+    }
+  ],
+  "passing": true
+}
