@@ -77,6 +77,7 @@ class HumanIdentity:
     department_id: UUID | None
     roles: frozenset[str]
     version: int
+    keycloak_sid: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +102,22 @@ class KeycloakIdentity:
         ):
             raise ValueError("Expected a configured HTTPS Keycloak realm issuer")
 
+    def discover(self) -> dict[str, object]:
+        try:
+            metadata = _read_object(f"{self.issuer}/.well-known/openid-configuration")
+            protocol = f"{self.issuer}/protocol/openid-connect"
+            expected = {
+                "issuer": self.issuer,
+                "jwks_uri": f"{protocol}/certs",
+                "authorization_endpoint": f"{protocol}/auth",
+                "token_endpoint": f"{protocol}/token",
+            }
+            if any(metadata.get(name) != url for name, url in expected.items()):
+                raise InvalidIdentity("OIDC discovery disagrees with configured issuer")
+        except (OSError, ValueError, TypeError):
+            raise InvalidIdentity("OIDC provider discovery failed") from None
+        return metadata
+
     def authenticate(
         self, session: Session, id_token: str, *, expected_nonce: str
     ) -> HumanIdentity:
@@ -108,13 +125,7 @@ class KeycloakIdentity:
             raise InvalidIdentity("Invalid ID token or nonce")
 
         try:
-            metadata = _read_object(f"{self.issuer}/.well-known/openid-configuration")
-            jwks_uri = f"{self.issuer}/protocol/openid-connect/certs"
-            if (
-                metadata.get("issuer") != self.issuer
-                or metadata.get("jwks_uri") != jwks_uri
-            ):
-                raise InvalidIdentity("OIDC discovery disagrees with configured issuer")
+            jwks_uri = cast(str, self.discover()["jwks_uri"])
             # Fetch current keys on each interactive validation so rotation takes effect.
             keys = KeySet.import_key_set(
                 cast(KeySetSerialization, _read_object(jwks_uri))
@@ -159,6 +170,13 @@ class KeycloakIdentity:
             {"employee", "manager"}
         ):
             raise InvalidIdentity("Local user department unavailable")
+        sid = claims.get("sid")
         return HumanIdentity(
-            user.id, self.issuer, subject, user.department_id, local_roles, user.version
+            user.id,
+            self.issuer,
+            subject,
+            user.department_id,
+            local_roles,
+            user.version,
+            sid if isinstance(sid, str) and 0 < len(sid) <= 255 else None,
         )

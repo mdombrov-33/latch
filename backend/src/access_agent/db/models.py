@@ -203,3 +203,67 @@ class Outbox(Base):
     )
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(Text)
+
+
+class LoginTransaction(Base):
+    __tablename__ = "login_transactions"
+    __table_args__ = (
+        UniqueConstraint("handle_digest", name="uq_login_transactions_handle"),
+        CheckConstraint(
+            "octet_length(handle_digest) = 32 AND octet_length(state_digest) = 32",
+            name="ck_login_transactions_digests",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    handle_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    state_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    encrypted_verifier: Mapped[bytes] = mapped_column(LargeBinary)
+    key_id: Mapped[str] = mapped_column(Text)
+    nonce: Mapped[str] = mapped_column(Text)
+    safe_return_path: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrowserSession(Base):
+    __tablename__ = "sessions"
+    __table_args__ = (
+        UniqueConstraint("token_digest", name="uq_sessions_token"),
+        CheckConstraint(
+            "octet_length(token_digest) = 32 AND octet_length(csrf_digest) = 32",
+            name="ck_sessions_digests",
+        ),
+        CheckConstraint("version >= 1", name="ck_sessions_version"),
+        CheckConstraint(
+            "issued_at < absolute_expires_at AND idle_expires_at <= absolute_expires_at",
+            name="ck_sessions_lifetime",
+        ),
+        Index("ix_sessions_user_id", "user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    token_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id", name="fk_sessions_user", ondelete="RESTRICT"
+        )
+    )
+    user_version: Mapped[int]
+    keycloak_sid: Mapped[str] = mapped_column(Text)
+    keycloak_sub: Mapped[str] = mapped_column(Text)
+    encrypted_access_token: Mapped[bytes] = mapped_column(LargeBinary)
+    encrypted_refresh_token: Mapped[bytes | None] = mapped_column(LargeBinary)
+    key_id: Mapped[str] = mapped_column(Text)
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    idle_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    absolute_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refresh_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    csrf_digest: Mapped[bytes] = mapped_column(LargeBinary)
+    version: Mapped[int] = mapped_column(server_default=text("1"))

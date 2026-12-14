@@ -5,7 +5,10 @@ description = "Backend for the Enterprise Access Agent"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "authlib>=1.9.11",
+    "cryptography>=51.0.1",
     "fastapi>=0.168.0",
+    "httpx2>=2.18.1",
     "joserfc>=1.8.0",
     "psycopg[binary]>=3.3.10",
     "sqlalchemy>=2.1.10",
@@ -18,10 +21,10 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18.1",
     "mypy",
     "pytest",
     "ruff",
+    "types-authlib>=1.9.10.20261123",
 ]
 
 [tool.pytest.ini_options]

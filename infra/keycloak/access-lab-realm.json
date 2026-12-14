@@ -1,6 +1,10 @@
 {
   "realm": "access-lab",
   "enabled": true,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 28800,
   "sslRequired": "external",
   "registrationAllowed": false,
   "resetPasswordAllowed": false,

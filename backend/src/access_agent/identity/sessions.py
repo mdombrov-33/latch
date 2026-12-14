@@ -1,0 +1,335 @@
+"""Own browser sessions and protect provider credentials at rest."""
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from hashlib import sha256
+from hmac import compare_digest
+from hmac import digest as hmac_digest
+from secrets import token_bytes, token_urlsafe
+from typing import Mapping
+from uuid import UUID, uuid4
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.orm import Session
+
+from access_agent.db.models import BrowserSession, LoginTransaction, User, UserRole
+from access_agent.identity.keycloak import InvalidIdentity
+from access_agent.identity.oauth import (
+    BrowserOAuth,
+    OAuthRejected,
+    ProviderUnavailable,
+    Tokens,
+)
+
+LOGIN_AGE = timedelta(minutes=5)
+IDLE_AGE = timedelta(minutes=30)
+SESSION_AGE = timedelta(hours=8)
+REFRESH_ATTEMPT_AGE = timedelta(seconds=20)
+_OPAQUE = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)
+
+
+def _digest(value: str) -> bytes:
+    return sha256(value.encode()).digest()
+
+
+def _now(db: Session) -> datetime:
+    now: datetime = db.execute(select(func.clock_timestamp())).scalar_one()
+    return now
+
+
+def _return_path(path: str) -> str:
+    if (
+        len(path) <= 1024
+        and path.startswith("/")
+        and not path.startswith("//")
+        and all(32 < ord(c) < 127 and c not in '\\%#"<>' for c in path)
+    ):
+        return path
+    return "/"
+
+
+class SessionRejected(ValueError):
+    """The request does not carry a usable login or session."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SessionKeys:
+    active: str
+    keys: Mapping[str, bytes]
+
+    def __post_init__(self) -> None:
+        if self.active not in self.keys or any(
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name) or len(key) != 32
+            for name, key in self.keys.items()
+        ):
+            raise ValueError("Expected a keyring with active 256-bit session key")
+
+    def _key(self, key_id: str) -> bytes:
+        try:
+            return self.keys[key_id]
+        except KeyError:
+            raise ProviderUnavailable("Session key unavailable") from None
+
+    def seal(self, value: str, row: UUID, purpose: str) -> bytes:
+        iv = token_bytes(12)
+        aad = f"latch:{purpose}:{row}:{self.active}".encode()
+        return iv + AESGCM(self._key(self.active)).encrypt(iv, value.encode(), aad)
+
+    def open(self, value: bytes, row: UUID, purpose: str, key_id: str) -> str:
+        aad = f"latch:{purpose}:{row}:{key_id}".encode()
+        try:
+            return (
+                AESGCM(self._key(key_id)).decrypt(value[:12], value[12:], aad).decode()
+            )
+        except (InvalidTag, ValueError):
+            raise ProviderUnavailable("Session credential unavailable") from None
+
+    def csrf(self, handle: str, key_id: str) -> str:
+        return hmac_digest(
+            self._key(key_id), b"latch:csrf:" + handle.encode(), "sha256"
+        ).hex()
+
+
+class SessionInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    user_id: UUID
+    display_name: str
+    department_id: UUID | None
+    roles: tuple[str, ...]
+    csrf_token: str = Field(repr=False)
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Refresh:
+    session_id: UUID
+    version: int
+    started: datetime
+    token: str
+
+
+class BrowserSessions:
+    def __init__(self, engine: Engine, oauth: BrowserOAuth, keys: SessionKeys) -> None:
+        self.engine = engine
+        self.oauth = oauth
+        self.keys = keys
+
+    def begin(self, return_path: str) -> tuple[str, str]:
+        handle, state, nonce, verifier = (token_urlsafe(32) for _ in range(4))
+        location = self.oauth.authorization_url(state, nonce, verifier)
+        row_id = uuid4()
+        with Session(self.engine) as db, db.begin():
+            db.add(
+                LoginTransaction(
+                    id=row_id,
+                    handle_digest=_digest(handle),
+                    state_digest=_digest(state),
+                    encrypted_verifier=self.keys.seal(verifier, row_id, "pkce"),
+                    key_id=self.keys.active,
+                    nonce=nonce,
+                    safe_return_path=_return_path(return_path),
+                    expires_at=_now(db) + LOGIN_AGE,
+                )
+            )
+        return location, handle
+
+    def complete(
+        self, *, handle: str, state: str, code: str, issuer: str, prior: str
+    ) -> tuple[str, str]:
+        if (
+            not _OPAQUE.fullmatch(handle)
+            or not _OPAQUE.fullmatch(state)
+            or not code
+            or len(code) > 2048
+            or issuer != self.oauth.identity.issuer
+        ):
+            raise SessionRejected("Invalid login")
+        with Session(self.engine) as db, db.begin():
+            started = _now(db)
+            login = db.execute(
+                update(LoginTransaction)
+                .where(
+                    LoginTransaction.handle_digest == _digest(handle),
+                    LoginTransaction.state_digest == _digest(state),
+                    LoginTransaction.consumed_at.is_(None),
+                    LoginTransaction.expires_at > func.clock_timestamp(),
+                )
+                .values(consumed_at=func.clock_timestamp())
+                .returning(LoginTransaction)
+            ).scalar_one_or_none()
+            if login is None:
+                raise SessionRejected("Invalid login")
+            verifier = self.keys.open(
+                login.encrypted_verifier, login.id, "pkce", login.key_id
+            )
+            nonce, path = login.nonce, login.safe_return_path
+
+        # Commit the one-use claim before contacting Keycloak, including on failed exchange.
+        tokens, id_token = self.oauth.exchange(code, verifier)
+        session_id, session_handle = uuid4(), token_urlsafe(32)
+        with Session(self.engine) as db, db.begin():
+            identity = self.oauth.identity.authenticate(
+                db, id_token, expected_nonce=nonce
+            )
+            if identity.keycloak_sid is None:
+                raise InvalidIdentity("Provider did not establish a session")
+            now = _now(db)
+            if _OPAQUE.fullmatch(prior):
+                db.execute(
+                    update(BrowserSession)
+                    .where(
+                        BrowserSession.token_digest == _digest(prior),
+                        BrowserSession.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now, version=BrowserSession.version + 1)
+                )
+            row = BrowserSession(
+                id=session_id,
+                token_digest=_digest(session_handle),
+                user_id=identity.user_id,
+                user_version=identity.version,
+                keycloak_sid=identity.keycloak_sid,
+                keycloak_sub=identity.subject,
+                issued_at=now,
+                idle_expires_at=now + IDLE_AGE,
+                absolute_expires_at=now + SESSION_AGE,
+                csrf_digest=_digest(self.keys.csrf(session_handle, self.keys.active)),
+            )
+            self._store_tokens(row, tokens, started)
+            db.add(row)
+        return path, session_handle
+
+    def _store_tokens(
+        self, row: BrowserSession, tokens: Tokens, started: datetime
+    ) -> None:
+        row.key_id = self.keys.active
+        row.encrypted_access_token = self.keys.seal(tokens.access, row.id, "access")
+        row.encrypted_refresh_token = self.keys.seal(tokens.refresh, row.id, "refresh")
+        row.access_expires_at = started + timedelta(seconds=tokens.lifetime)
+
+    def _locked(self, db: Session, handle: str) -> tuple[BrowserSession, datetime]:
+        row = db.scalar(
+            select(BrowserSession)
+            .where(BrowserSession.token_digest == _digest(handle))
+            .with_for_update()
+        )
+        now = _now(db)
+        if (
+            row is None
+            or row.revoked_at is not None
+            or now >= min(row.idle_expires_at, row.absolute_expires_at)
+        ):
+            raise SessionRejected("Session expired or unavailable")
+        return row, now
+
+    def _identity(
+        self, db: Session, row: BrowserSession
+    ) -> tuple[User, tuple[str, ...]]:
+        records = db.execute(
+            select(User, UserRole.role)
+            .join(UserRole, UserRole.user_id == User.id)
+            .where(
+                User.id == row.user_id,
+                User.issuer == self.oauth.identity.issuer,
+                User.subject == row.keycloak_sub,
+                User.active,
+                User.version == row.user_version,
+            )
+            .order_by(UserRole.role)
+        ).all()
+        if not records:
+            raise SessionRejected("Session identity unavailable")
+        user = records[0][0]
+        roles = tuple(role for _, role in records)
+        if user.department_id is None and {"employee", "manager"}.intersection(roles):
+            raise SessionRejected("Session department unavailable")
+        return user, roles
+
+    def _info(
+        self, db: Session, row: BrowserSession, handle: str, now: datetime
+    ) -> SessionInfo:
+        user, roles = self._identity(db, row)
+        csrf = self.keys.csrf(handle, row.key_id)
+        if not compare_digest(_digest(csrf), row.csrf_digest):
+            raise SessionRejected("Invalid session binding")
+        row.idle_expires_at = min(now + IDLE_AGE, row.absolute_expires_at)
+        return SessionInfo(
+            user_id=user.id,
+            display_name=user.display_name,
+            department_id=user.department_id,
+            roles=roles,
+            csrf_token=csrf,
+            expires_at=row.idle_expires_at,
+        )
+
+    def current(self, handle: str) -> SessionInfo:
+        if not _OPAQUE.fullmatch(handle):
+            raise SessionRejected("Invalid session")
+        with Session(self.engine) as db, db.begin():
+            row, now = self._locked(db, handle)
+            if now < row.access_expires_at:
+                return self._info(db, row, handle, now)
+            self._identity(db, row)
+            attempt: _Refresh | None = None
+            if (
+                row.refresh_started_at is None
+                and row.encrypted_refresh_token is not None
+            ):
+                previous = self.keys.open(
+                    row.encrypted_refresh_token, row.id, "refresh", row.key_id
+                )
+                row.refresh_started_at = now
+                row.version += 1
+                attempt = _Refresh(row.id, row.version, now, previous)
+            elif (
+                row.refresh_started_at is not None
+                and now < row.refresh_started_at + REFRESH_ATTEMPT_AGE
+            ):
+                raise ProviderUnavailable("Session refresh in progress")
+            else:
+                row.revoked_at = now
+                row.version += 1
+        if attempt is None:
+            raise SessionRejected("Session requires a new login")
+        return self._refresh(handle, attempt)
+
+    def _refresh(self, handle: str, attempt: _Refresh) -> SessionInfo:
+        # Persist the reservation before releasing the row lock. A crash or ambiguous
+        # exchange must never cause another process to send the same refresh token.
+        try:
+            tokens = self.oauth.refresh(attempt.token)
+        except (OAuthRejected, ProviderUnavailable, InvalidIdentity) as error:
+            with Session(self.engine) as db, db.begin():
+                db.execute(
+                    update(BrowserSession)
+                    .where(
+                        BrowserSession.id == attempt.session_id,
+                        BrowserSession.version == attempt.version,
+                    )
+                    .values(
+                        revoked_at=func.clock_timestamp(),
+                        version=BrowserSession.version + 1,
+                    )
+                )
+            if isinstance(error, OAuthRejected):
+                raise SessionRejected("Session requires a new login") from None
+            raise ProviderUnavailable("Session refresh failed") from None
+
+        with Session(self.engine) as db, db.begin():
+            row, now = self._locked(db, handle)
+            if (
+                row.version != attempt.version
+                or now >= attempt.started + REFRESH_ATTEMPT_AGE
+                or now >= attempt.started + timedelta(seconds=tokens.lifetime)
+            ):
+                raise SessionRejected("Session refresh expired")
+            self._store_tokens(row, tokens, attempt.started)
+            row.csrf_digest = _digest(self.keys.csrf(handle, row.key_id))
+            row.refresh_started_at = None
+            row.version += 1
+            return self._info(db, row, handle, now)
