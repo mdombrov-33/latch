@@ -24,7 +24,7 @@ from access_agent.policy.client import PolicyClient, PolicyDenied, PolicyUnavail
 from access_agent.policy.contracts import PolicyInput, ResourceScope, Subject
 
 _POLICIES = Path(__file__).resolve().parents[2] / "policies"
-_VERSION = "access-v1"
+_VERSION = "access-v2"
 _DECISION_PATH = "/v1/data/access/authz/decision"
 
 
@@ -250,15 +250,15 @@ def test_an_allow_for_proposal_cannot_commit_a_grant(
         ("decision := {}", "decision unavailable"),
         ("missing := true", "decision unavailable"),
         (
-            'decision := {"effect":"permit","reason_codes":["allowed"],"approval_kind":null,"policy_version":"access-v1"}',
+            'decision := {"effect":"permit","reason_codes":["allowed"],"approval_kind":null,"policy_version":"access-v2"}',
             "decision unavailable",
         ),
         (
-            'decision := {"effect":"allow","reason_codes":["policy_denied"],"approval_kind":null,"policy_version":"access-v1"}',
+            'decision := {"effect":"allow","reason_codes":["policy_denied"],"approval_kind":null,"policy_version":"access-v2"}',
             "decision unavailable",
         ),
         (
-            'decision := {"effect":"allow","reason_codes":["allowed"],"approval_kind":null,"policy_version":"access-v2"}',
+            'decision := {"effect":"allow","reason_codes":["allowed"],"approval_kind":null,"policy_version":"access-v1"}',
             "version mismatch",
         ),
     ],

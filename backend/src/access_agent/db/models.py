@@ -139,6 +139,12 @@ class Entitlement(Base):
             "resource_version >= 1 AND version >= 1", name="ck_entitlements_versions"
         ),
         Index(
+            "ix_entitlements_due",
+            "expires_at",
+            "id",
+            postgresql_where=text("revoked_at IS NULL AND expired_at IS NULL"),
+        ),
+        Index(
             "uq_entitlements_open",
             "subject_id",
             "resource_id",
@@ -622,13 +628,16 @@ class Effect(Base):
     __tablename__ = "effects"
     __table_args__ = (
         UniqueConstraint("key", name="uq_effects_key"),
-        UniqueConstraint("target_id", name="uq_effects_target"),
+        UniqueConstraint("operation", "target_id", name="uq_effects_operation_target"),
         CheckConstraint(
             "key ~ '^[0-9a-f]{64}$' AND fingerprint ~ '^[0-9a-f]{64}$'",
             name="ck_effects_digests",
         ),
         CheckConstraint(
-            "operation = 'access.grant' AND request_version >= 1",
+            "request_version >= 1 AND ("
+            "(operation = 'access.grant' AND task_id IS NOT NULL) OR "
+            "(operation IN ('access.relinquish', 'access.revoke', 'access.expire') "
+            "AND task_id IS NULL))",
             name="ck_effects_operation",
         ),
     )
@@ -636,7 +645,7 @@ class Effect(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(Text)
     fingerprint: Mapped[str] = mapped_column(Text)
-    task_id: Mapped[UUID] = mapped_column(
+    task_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(
             f"{APP_SCHEMA}.tasks.id", name="fk_effects_task", ondelete="RESTRICT"
         )

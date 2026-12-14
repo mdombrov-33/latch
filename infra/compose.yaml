@@ -7,6 +7,8 @@ services:
     env_file:
       - path: ../.local/postgres.env
         required: false
+      - path: ../.local/expiry.env
+        required: false
     ports:
       - "127.0.0.1:55432:5432"
     volumes:

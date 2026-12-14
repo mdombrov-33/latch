@@ -13,6 +13,25 @@ outcome := {"effect": "allow", "reason_codes": ["allowed"], "approval_kind": nul
 	allowed
 }
 
+outcome := {"effect": "allow", "reason_codes": ["allowed"], "approval_kind": null} if {
+	valid_input
+	subject_actor
+	input.subject.active
+	input.entitlement != null
+	input.entitlement.resource_id == input.resource.id
+	termination_allowed
+}
+
+termination_allowed if {
+	input.action == "access.relinquish"
+	input.entitlement.subject_id == input.subject.id
+}
+
+termination_allowed if {
+	input.action == "access.revoke"
+	"security_admin" in input.subject.roles
+}
+
 outcome := {"effect": "require_approval", "reason_codes": ["review_required"], "approval_kind": kind} if {
 	eligible
 	proposal
@@ -21,10 +40,14 @@ outcome := {"effect": "require_approval", "reason_codes": ["review_required"], "
 
 approval_kind := {"moderate": "manager", "sensitive": "security"}
 
-eligible if {
+valid_input if {
 	[valid_shape, _] := json.match_schema(input, input_schema)
 	valid_shape
 	input.policy_version == policy_version
+}
+
+eligible if {
+	valid_input
 	input.control.enabled
 	input.subject.active
 	input.subject.department != null

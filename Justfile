@@ -46,3 +46,6 @@ seed:
 
 serve:
     cd backend && LATCH_LOCAL_BFF=1 uv run --locked uvicorn access_agent.main:app --host 127.0.0.1 --port 58000 --no-access-log
+
+expiry:
+    cd backend && uv run --locked python -m access_agent.entitlements.expiry

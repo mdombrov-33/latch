@@ -6,7 +6,7 @@ Output `{effect: allow|require_approval|deny, reason_codes: [...], approval_kind
 
 ## Access bundle
 
-`access-v1` covers catalog visibility, access proposals, approval decisions, grants, and protected reads and uses. `policy/contracts.py` defines the trusted snapshot. The bundle checks input shape against a schema generated from that contract. `policy/client.py` distinguishes a business denial from a failed policy dependency and checks the expected action and version at the effect boundary. Policy evaluation takes place before the effect transaction. The consumer still owns the authoritative recheck and commit.
+`access-v2` covers catalog visibility, access proposals, approval decisions, grants, protected resource operations, owner relinquishment, and emergency revocation. Expiry uses a dedicated PostgreSQL role and a due-only batch function. `policy/contracts.py` defines the trusted snapshot. The bundle checks input shape against a schema generated from that contract. `policy/client.py` distinguishes a business denial from a failed policy dependency and checks the expected action and version at the effect boundary. Policy evaluation takes place before the effect transaction. The consumer owns the authoritative recheck and commit.
 
 Use the pinned OPA 1.23.2 CLI. With the disposable PostgreSQL stack running and migrated, `just verify F009` builds the bundle, checks its digest, starts disposable OPA processes, and runs the Rego matrix cases. To build and inspect the reviewed bundle locally:
 

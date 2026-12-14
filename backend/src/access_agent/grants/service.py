@@ -341,19 +341,9 @@ def _commit(
     transition_task(task, TaskState.COMPLETED, task.version, now)
     db.flush()
     if prior is not None:
-        append_audit(
-            db.connection(),
-            AuditEntry(
-                actor_kind="service",
-                actor_id="access-agent",
-                action="access_expired",
-                target_type="entitlement",
-                target_id=prior.id,
-                decision_code="applied",
-                result="succeeded",
-                correlation_id=receipt.effect_id,
-                subject_id=task.requester_id,
-            ),
+        db.execute(
+            text("SELECT access_agent.record_entitlement_expiry(:id)"),
+            {"id": prior.id},
         )
     event_id = append_audit(
         db.connection(),

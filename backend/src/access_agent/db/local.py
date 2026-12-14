@@ -11,20 +11,28 @@ _CREDENTIAL_FILE = Path(__file__).resolve().parents[4] / ".local" / "postgres.en
 _PASSWORD_KEYS = {
     "latch_app": "LATCH_APP_PASSWORD",
     "latch_migration": "LATCH_MIGRATION_PASSWORD",
+    "latch_expiry": "LATCH_EXPIRY_PASSWORD",
 }
 
 
-def local_app_engine(role: Literal["latch_app", "latch_migration"]) -> Engine:
+def local_app_engine(
+    role: Literal["latch_app", "latch_migration", "latch_expiry"],
+) -> Engine:
+    credential_file = (
+        _CREDENTIAL_FILE.with_name("expiry.env")
+        if role == "latch_expiry"
+        else _CREDENTIAL_FILE
+    )
     if (
-        _CREDENTIAL_FILE.is_symlink()
-        or not _CREDENTIAL_FILE.is_file()
-        or _CREDENTIAL_FILE.stat().st_mode & 0o077
+        credential_file.is_symlink()
+        or not credential_file.is_file()
+        or credential_file.stat().st_mode & 0o077
     ):
         raise RuntimeError(
             "Run just up to provision private local PostgreSQL credentials"
         )
     credentials = dict(
-        line.split("=", 1) for line in _CREDENTIAL_FILE.read_text().splitlines()
+        line.split("=", 1) for line in credential_file.read_text().splitlines()
     )
     password = credentials.get(_PASSWORD_KEYS[role], "")
     if not re.fullmatch(r"[0-9a-f]{64}", password):

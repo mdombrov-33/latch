@@ -187,7 +187,7 @@ def _fixture_grant(
     finally:
         with engine.begin() as connection:
             connection.execute(delete(Entitlement).where(Entitlement.id == grant_id))
-            connection.execute(delete(Effect).where(Effect.id == effect_id))
+            connection.execute(delete(Effect).where(Effect.target_id == grant_id))
             connection.execute(delete(Intent).where(Intent.id == intent_id))
             connection.execute(delete(AccessTask).where(AccessTask.id == task_id))
             connection.execute(delete(Ticket).where(Ticket.id == ticket_id))
@@ -342,6 +342,8 @@ def test_grant_revoked_after_opa_allow_is_denied(
                     .where(Entitlement.id == grant_id)
                     .values(
                         revoked_at=func.clock_timestamp(),
+                        revoked_by_kind="user",
+                        revoked_by_id=subject,
                         version=Entitlement.version + 1,
                     )
                 )

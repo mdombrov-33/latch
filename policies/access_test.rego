@@ -207,3 +207,21 @@ test_security_admin_has_no_implicit_resource_access if {
 	})
 	result.effect == "deny"
 }
+
+test_termination_during_containment[name] if {
+	some name, case in {
+		"owner_relinquish": ["access.relinquish", requester, "allow"],
+		"non_owner_relinquish": ["access.relinquish", manager, "deny"],
+		"admin_revoke": ["access.revoke", security, "allow"],
+		"employee_revoke": ["access.revoke", requester, "deny"],
+	}
+	base := proposal("handbook")
+	p := object.union(base, {
+		"action": case[0], "subject": case[1], "actor": human_actor(case[1]),
+		"task": null, "request": null, "entitlement": entitlement("read"),
+		"resource": object.union(base.resource, {"active": false, "version": 2}),
+		"control": {"enabled": false, "epoch": 3},
+	})
+	result := decision with input as p
+	result.effect == case[2]
+}

@@ -1,0 +1,27 @@
+{
+  "feature": "F014",
+  "run_id": "F014-027dd10b2d72",
+  "at": "2026-12-14T08:17:07+00:00",
+  "spec_sha256": "4341241249a0254bb83849a7b332225a412b8c677da18e05b407359f5df97744",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f014_revoke.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 3.663,
+      "log_sha256": "b99805ff525e49ecb5929d39beae6f1a6dccd6625389d6f2ee8eb018dd539012"
+    }
+  ],
+  "passing": true
+}

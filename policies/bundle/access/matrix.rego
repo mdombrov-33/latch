@@ -1,6 +1,6 @@
 package access
 
-policy_version := "access-v1"
+policy_version := "access-v2"
 
 matrix := {
 	"handbook": {"department": null, "permission": "read", "risk": "low", "max_duration_seconds": 86400},

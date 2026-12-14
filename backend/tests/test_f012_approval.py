@@ -366,7 +366,7 @@ def test_resource_and_policy_drift_expiry_and_owner_cancel_hide_pending(
         view = _show(manager, task.task_id)
         session = _sessions().authenticate(_cookie(manager, SESSION_COOKIE))
         drifted = ApprovalService(
-            _sessions(), PolicyClient(opa.origin, "access-v2", allow_local_http=True)
+            _sessions(), PolicyClient(opa.origin, "access-v1", allow_local_http=True)
         )
         with pytest.raises(ReviewNotFound):
             drifted.detail(session, task.task_id)
