@@ -21,6 +21,7 @@ from access_agent.identity.sessions import (
     WriteForbidden,
 )
 from access_agent.runtime.admission import RETRY_AFTER_SECONDS, AdmissionLimited
+from access_agent.runtime.controls import ControlSuspended
 from access_agent.tickets.contracts import (
     ClarifyTicket,
     ConfirmTicket,
@@ -84,6 +85,7 @@ class _TicketRoute(APIRoute):
             except (
                 InvalidIdentity,
                 ProviderUnavailable,
+                ControlSuspended,
                 SQLAlchemyError,
                 ValidationError,
             ):

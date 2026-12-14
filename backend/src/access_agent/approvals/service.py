@@ -52,6 +52,7 @@ from access_agent.policy.contracts import (
 )
 from access_agent.policy.contracts import Entitlement as PolicyEntitlement
 from access_agent.resources.service import catalog_candidate, catalog_projection
+from access_agent.runtime.controls import Capability, controls
 from access_agent.tickets.contracts import TicketStatus, clean_text
 from access_agent.tickets.service import (
     TicketConflict,
@@ -192,6 +193,7 @@ class ApprovalService:
         owner: User,
         subject: Subject,
         *,
+        control_epoch: int,
         proposal: Proposal | None = None,
         reviewer: tuple[Subject, int] | None = None,
         lock: bool = False,
@@ -283,7 +285,7 @@ class ApprovalService:
             ),
             approval=None,
             entitlement=_live_entitlement(db, scope, owner.id, now),
-            control=Control(enabled=True, epoch=0),
+            control=Control(enabled=True, epoch=control_epoch),
             policy_version=self.policy.version,
             now=now,
         )
@@ -301,6 +303,7 @@ class ApprovalService:
     def _investigation(
         self, db: Session, task_id: UUID, expected: int, *, lock: bool
     ) -> tuple[ConfirmedSnapshot, AccessTask]:
+        control = controls(db, lock=lock)
         owner_id = db.scalar(
             select(AccessTask.requester_id).where(AccessTask.id == task_id)
         )
@@ -316,7 +319,13 @@ class ApprovalService:
             or task.version != expected
         ):
             raise TicketConflict
-        return self.confirmed_snapshot(db, task, owner, subject, lock=lock), task
+        control.require(task.control_epoch, Capability.GRANT)
+        return (
+            self.confirmed_snapshot(
+                db, task, owner, subject, control_epoch=control.epoch, lock=lock
+            ),
+            task,
+        )
 
     def prepare_direct(self, task_id: UUID, expected: int) -> TicketStatus:
         """Move a confirmed low-risk task to READY after its proposal policy check."""
@@ -436,6 +445,7 @@ class ApprovalService:
             task,
             owner,
             subject,
+            control_epoch=controls(db).epoch,
             proposal=proposal,
             reviewer=(reviewer, reviewer_version),
             lock=lock,
@@ -599,7 +609,9 @@ class ApprovalService:
         self, session: AuthenticatedSession, task_id: UUID, body: DecideApproval
     ) -> TicketStatus:
         with workflow_transaction(self.sessions.engine, write=False) as db:
-            pending, _, _ = self._review(db, session, task_id, lock=False)
+            control = controls(db)
+            pending, task, _ = self._review(db, session, task_id, lock=False)
+            control.require(task.control_epoch, Capability.GRANT)
         self.policy.require_allow(pending.snapshot.policy, action="approval.decide")
         if (
             pending.view.expected_version != body.expected_version
@@ -607,10 +619,12 @@ class ApprovalService:
         ):
             raise TicketConflict
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             try:
                 current, task, deadline = self._review(db, session, task_id, lock=True)
             except ReviewNotFound:
                 raise TicketConflict from None
+            control.require(task.control_epoch, Capability.GRANT)
             if not pending.matches(current):
                 raise TicketConflict
             now = _session_live(db, deadline)

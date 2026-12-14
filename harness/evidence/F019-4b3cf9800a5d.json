@@ -1,0 +1,27 @@
+{
+  "feature": "F019",
+  "run_id": "F019-4b3cf9800a5d",
+  "at": "2026-12-14T12:09:58+00:00",
+  "spec_sha256": "cf08a48fe2d7bc0a9aa233d5f65287428cce467f3eb5bca289911b9c981e93d3",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f019_containment.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 5.139,
+      "log_sha256": "75b2ed68643afd4c1d2bcca8bc7b516d8db4f9ac31a0520e6d5b03f0fea01593"
+    }
+  ],
+  "passing": true
+}

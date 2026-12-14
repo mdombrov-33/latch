@@ -20,6 +20,7 @@ from access_agent.db.transactions import workflow_transaction
 from access_agent.domain.task import TaskState
 from access_agent.identity.sessions import database_now
 from access_agent.runtime.admission import GLOBAL_ACTIVE_LIMIT, lock_admission
+from access_agent.runtime.controls import Capability, controls
 from access_agent.runtime.reliability import (
     MAX_ATTEMPTS,
     MCP_WRITE_TIMEOUT,
@@ -55,6 +56,14 @@ class WorkKind(StrEnum):
 _TOOL_LIMITS = {WorkKind.SEARCH: 5, WorkKind.INSPECT: 5, WorkKind.GRANT: 1}
 _READ_TOOLS = frozenset({WorkKind.CATALOG, WorkKind.SEARCH, WorkKind.INSPECT})
 _READ_HISTORY = 12
+_CAPABILITIES: dict[WorkKind, tuple[Capability, ...]] = {
+    WorkKind.ACTIVE: (),
+    WorkKind.MODEL: (),
+    WorkKind.CATALOG: (),
+    WorkKind.SEARCH: (Capability.RETRIEVAL,),
+    WorkKind.INSPECT: (),
+    WorkKind.GRANT: (Capability.GRANT,),
+}
 
 
 class BudgetRejected(ValueError):
@@ -256,9 +265,14 @@ class BudgetService:
         return ModelPrice(0, 0)
 
     def reserve(self, work: Work) -> DispatchLimit:
+        limit, _ = self._reserve(work)
+        return limit
+
+    def _reserve(self, work: Work) -> tuple[DispatchLimit, int]:
         price = self._price(work)
         cost = price.cost(work.ceiling)
         with workflow_transaction(self.engine, write=True) as db:
+            control = controls(db, lock=True)
             lock_admission(db)
             task = db.scalar(
                 select(AccessTask)
@@ -272,6 +286,8 @@ class BudgetService:
                 or task.deadline_at <= now
             ):
                 raise BudgetRejected("Task cannot execute")
+            control.require(task.control_epoch, *_CAPABILITIES[work.kind])
+            epoch = control.epoch
             budget = db.get(TaskBudget, task.id, with_for_update=True)
             if budget is None:
                 budget = TaskBudget(
@@ -321,7 +337,7 @@ class BudgetService:
                     expires_at=now + timedelta(milliseconds=timeout_ms),
                 )
             )
-        return DispatchLimit(timeout_ms, work.ceiling.output_tokens)
+        return DispatchLimit(timeout_ms, work.ceiling.output_tokens), epoch
 
     def settle(self, work: Work, usage: Usage | None, *, succeeded: bool) -> bool:
         """Commit once. Unknown, invalid or late reports retain their full charge."""
@@ -377,7 +393,7 @@ class BudgetService:
         self, work: Work, call: Callable[[DispatchLimit], Awaitable[tuple[T, Usage]]]
     ) -> T:
         started = monotonic()
-        limit = await asyncio.to_thread(self.reserve, work)
+        limit, epoch = await asyncio.to_thread(self._reserve, work)
         remaining = limit.timeout_ms / 1000 - (monotonic() - started)
         if remaining < 0.001:
             raise TimeoutError("Execution reservation expired before dispatch")
@@ -413,7 +429,14 @@ class BudgetService:
             if work.kind is WorkKind.GRANT:
                 raise UnknownMutationOutcome("Mutation settlement unavailable")
             raise BudgetRejected("Dispatch result exceeded its reservation")
+        if work.kind is not WorkKind.GRANT:
+            # A late result can only enter the workflow while its dispatch fence holds.
+            await asyncio.to_thread(self._check_dispatch_epoch, work.kind, epoch)
         return result
+
+    def _check_dispatch_epoch(self, kind: WorkKind, epoch: int) -> None:
+        with workflow_transaction(self.engine, write=False) as db:
+            controls(db).require(epoch, *_CAPABILITIES[kind])
 
     async def read[T](
         self,

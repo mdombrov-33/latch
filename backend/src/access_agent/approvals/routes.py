@@ -26,6 +26,7 @@ from access_agent.policy.client import (
     PolicyUnavailable,
     configured_policy,
 )
+from access_agent.runtime.controls import ControlSuspended
 from access_agent.tickets.contracts import TicketStatus
 from access_agent.tickets.service import InvalidCursor, TicketConflict
 
@@ -70,6 +71,7 @@ class _ApprovalRoute(APIRoute):
                 InvalidIdentity,
                 ProviderUnavailable,
                 PolicyUnavailable,
+                ControlSuspended,
                 SQLAlchemyError,
                 ValidationError,
             ):

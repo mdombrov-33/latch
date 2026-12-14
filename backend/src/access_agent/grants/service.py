@@ -37,6 +37,7 @@ from access_agent.identity.sessions import (
 from access_agent.policy.client import PolicyClient
 from access_agent.policy.contracts import Action, Actor, Approval
 from access_agent.runtime.budget import UnknownMutationOutcome
+from access_agent.runtime.controls import Capability, Controls, controls
 from access_agent.runtime.reliability import Dependency, reliability
 from access_agent.tickets.service import (
     TicketConflict,
@@ -178,10 +179,13 @@ class GrantService:
             raise TicketConflict
         return _Binding(task, intent, review, expected), deadline
 
-    def _snapshot(self, db: Session, binding: _Binding) -> ConfirmedSnapshot:
+    def _snapshot(
+        self, db: Session, binding: _Binding, control: Controls
+    ) -> ConfirmedSnapshot:
         task, intent = binding.task, binding.intent
         if task.state != TaskState.READY or task.version != binding.expected:
             raise TicketConflict
+        control.require(task.control_epoch, Capability.GRANT)
         owner, subject = _owner(db, task.requester_id)
         approval = None
         proposal_hash = None
@@ -218,7 +222,9 @@ class GrantService:
                     expires_at=decision.expires_at,
                 )
             )
-        snapshot = self.approvals.confirmed_snapshot(db, task, owner, subject)
+        snapshot = self.approvals.confirmed_snapshot(
+            db, task, owner, subject, control_epoch=control.epoch
+        )
         if (approval is None) != (snapshot.policy.resource.risk == "low"):
             raise TicketConflict
         policy_task = snapshot.policy.task
@@ -269,7 +275,7 @@ class GrantService:
             previous = _receipt(db, binding)
             if previous is not None:
                 return previous
-            snapshot = self._snapshot(db, binding)
+            snapshot = self._snapshot(db, binding, controls(db))
         self.policy.require_allow(snapshot.policy, action=_OPERATION)
         try:
             return self._commit_grant(task_id, expected, proof, snapshot)
@@ -295,6 +301,7 @@ class GrantService:
         snapshot: ConfirmedSnapshot,
     ) -> GrantReceipt:
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             binding, deadline = self._binding(db, task_id, expected, proof, lock=True)
             previous = _receipt(db, binding)
             if previous is not None:
@@ -322,7 +329,7 @@ class GrantService:
                 )
                 .with_for_update()
             )
-            current = self._snapshot(db, binding)
+            current = self._snapshot(db, binding, control)
             if not snapshot.matches(current):
                 raise TicketConflict
             return _commit(db, binding, prior, deadline)

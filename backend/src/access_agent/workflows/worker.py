@@ -14,6 +14,7 @@ from access_agent.db.models import AccessTask, Effect, Outbox
 from access_agent.db.transactions import workflow_transaction
 from access_agent.domain.task import EXPIRABLE_STATES, TaskState
 from access_agent.identity.sessions import database_now
+from access_agent.runtime.controls import Capability, ControlSuspended, controls
 
 _TOPIC = "task.changed"
 _POLL_SECONDS = 5.0
@@ -30,6 +31,7 @@ _TASK_EVENTS = (
     "approval_decided",
     "access_ready",
     "access_granted",
+    "task_recovered",
 )
 
 
@@ -40,7 +42,10 @@ def observe_task(task_id: UUID) -> tuple[float, str | None]:
         ) as db:
             task = db.execute(
                 select(
-                    AccessTask.state, AccessTask.version, AccessTask.deadline_at
+                    AccessTask.state,
+                    AccessTask.version,
+                    AccessTask.deadline_at,
+                    AccessTask.control_epoch,
                 ).where(AccessTask.id == task_id)
             ).one_or_none()
             if task is None or task.state in _TERMINAL:
@@ -56,11 +61,18 @@ def observe_task(task_id: UUID) -> tuple[float, str | None]:
                 if effect_id is None:
                     raise RuntimeError("Completed task has no committed grant receipt")
                 return 0.0, str(effect_id)
+            # Poll suspended tasks for operator recovery or independent expiry.
+            grant_stage = task.state in {TaskState.AWAITING_APPROVAL, TaskState.READY}
+            capabilities = (Capability.GRANT,) if grant_stage else ()
+            if controls(db).suspended(task.control_epoch, *capabilities):
+                return _POLL_SECONDS, None
             remaining = (task.deadline_at - database_now(db)).total_seconds()
             if remaining <= 0 and task.state in EXPIRABLE_STATES:
                 # The task is closed only once the expiry sweep commits its audit.
                 return _POLL_SECONDS, None
             return min(_POLL_SECONDS, max(0.0, remaining)), None
+    except ControlSuspended:
+        return _POLL_SECONDS, None
     except SQLAlchemyError:
         # DBOS records step errors. Keep connection and query diagnostics out of history.
         raise RuntimeError("Task state lookup failed") from None

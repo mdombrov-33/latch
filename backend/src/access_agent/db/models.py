@@ -400,6 +400,7 @@ class AccessTask(Base):
             name="ck_tasks_versions",
         ),
         CheckConstraint("deadline_at > created_at", name="ck_tasks_lifetime"),
+        CheckConstraint("control_epoch >= 0", name="ck_tasks_control_epoch"),
         Index("ix_tasks_state_deadline", "state", "deadline_at"),
         Index("ix_tasks_requester_state", "requester_id", "state"),
     )
@@ -417,6 +418,7 @@ class AccessTask(Base):
     state: Mapped[str] = mapped_column(Text)
     intent_version: Mapped[int | None]
     version: Mapped[int] = mapped_column(server_default=text("1"))
+    control_epoch: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     failure_code: Mapped[str | None] = mapped_column(Text)
     clarification_fields: Mapped[list[str] | None] = mapped_column(
@@ -424,6 +426,53 @@ class AccessTask(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ControlFlag(Base):
+    __tablename__ = "control_flags"
+    __table_args__ = (
+        CheckConstraint(
+            "key IN ('agent', 'grant', 'retrieval', 'ticket_update')",
+            name="ck_control_flags_key",
+        ),
+        CheckConstraint(
+            "epoch >= 0 AND (disabled_epoch BETWEEN 1 AND epoch OR disabled_epoch IS NULL) "
+            "AND (enabled OR disabled_epoch IS NOT NULL)",
+            name="ck_control_flags_epoch",
+        ),
+    )
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    id: Mapped[UUID] = mapped_column(
+        unique=True, server_default=text("gen_random_uuid()")
+    )
+    enabled: Mapped[bool]
+    epoch: Mapped[int] = mapped_column(BigInteger)
+    disabled_epoch: Mapped[int | None] = mapped_column(BigInteger)
+    updated_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("access_agent.users.id", name="fk_control_flags_updater"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ControlAction(Base):
+    __tablename__ = "control_actions"
+    __table_args__ = (
+        CheckConstraint("epoch > 0", name="ck_control_actions_epoch"),
+        CheckConstraint(
+            "char_length(reason) BETWEEN 1 AND 1000", name="ck_control_actions_reason"
+        ),
+    )
+
+    event_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            "access_agent.audit_events.event_id", name="fk_control_actions_event"
+        ),
+        primary_key=True,
+    )
+    epoch: Mapped[int] = mapped_column(BigInteger)
+    enabled: Mapped[bool | None]
+    reason: Mapped[str] = mapped_column(Text)
 
 
 class QuotaWindow(Base):

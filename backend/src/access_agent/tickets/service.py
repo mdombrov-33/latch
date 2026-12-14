@@ -31,6 +31,7 @@ from access_agent.identity.sessions import (
     database_now,
 )
 from access_agent.runtime.admission import TASK_LIFETIME, admit_ticket, lock_admission
+from access_agent.runtime.controls import Capability, controls
 from access_agent.tickets.contracts import (
     ClarificationField,
     ClarifyTicket,
@@ -231,6 +232,7 @@ class TicketService:
     def create(self, session: AuthenticatedSession, body: CreateTicket) -> TicketStatus:
         fingerprint = sha256(body.message.encode()).digest()
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             lock_admission(db)
             owner, _, session_deadline = self.sessions.recheck(
                 db, session, for_write=True
@@ -251,6 +253,7 @@ class TicketService:
             now = database_now(db)
             if now >= session_deadline:
                 raise SessionRejected("Session expired during intake")
+            control.require(control.epoch)
             admit_ticket(db, owner.id, now)
             ticket = Ticket(
                 id=uuid4(),
@@ -267,6 +270,7 @@ class TicketService:
                 requester_id=owner.id,
                 session_id=session.session_id,
                 state=TaskState.RECEIVED,
+                control_epoch=control.epoch,
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -383,7 +387,9 @@ class TicketService:
         self, session: AuthenticatedSession, ticket_id: UUID, body: ClarifyTicket
     ) -> TicketStatus:
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             _, ticket, task, _ = self._owned(db, session, ticket_id, write=True)
+            control.require(task.control_epoch)
             if task.state not in _CLARIFIABLE:
                 raise TicketConflict
             old_intent = (
@@ -409,7 +415,9 @@ class TicketService:
         self, session: AuthenticatedSession, ticket_id: UUID, body: ConfirmTicket
     ) -> TicketStatus:
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             owner, _, task, deadline = self._owned(db, session, ticket_id, write=True)
+            control.require(task.control_epoch)
             if (
                 task.state != TaskState.AWAITING_CONFIRMATION
                 or task.version != body.expected_version
@@ -479,9 +487,11 @@ class TicketService:
     def begin_interpretation(self, task_id: UUID, expected: int) -> TicketStatus:
         """Internal entry point for a trusted worker. The HTTP layer never calls it."""
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             task = db.get(AccessTask, task_id, with_for_update=True)
             if task is None:
                 raise TicketNotFound
+            control.require(task.control_epoch)
             now = database_now(db)
             if task.state != TaskState.RECEIVED or now >= task.deadline_at:
                 raise TicketConflict
@@ -496,6 +506,7 @@ class TicketService:
     ) -> TicketStatus:
         """Accept a validated interpretation, clarification fields, or unsupported intent."""
         with workflow_transaction(self.sessions.engine, write=True) as db:
+            control = controls(db, lock=True)
             requester_id = db.scalar(
                 select(AccessTask.requester_id).where(AccessTask.id == task_id)
             )
@@ -514,6 +525,7 @@ class TicketService:
                 or task.state != TaskState.INTERPRETING
             ):
                 raise TicketConflict
+            control.require(task.control_epoch, Capability.TICKET_UPDATE)
             if task.version != expected or database_now(db) >= task.deadline_at:
                 raise TicketConflict
 
