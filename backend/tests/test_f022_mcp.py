@@ -31,22 +31,26 @@ from test_f021_delegation import records as records
 
 from access_agent.identity.keycloak import DelegatedScope
 from access_agent.identity.task_grants import DispatchAuthority, TaskGrantBroker
-from access_agent.mcp.__main__ import LOCAL_HOST, LOCAL_PORT
-from access_agent.mcp.server import ACTOR_HEADER, GRANT_HEADER, MCP_PATH, TASK_HEADER
+from access_agent.mcp.inventory import transport_headers
+from access_agent.mcp.manifest import RELEASE_HEADER, RELEASE_SHA256
+from access_agent.mcp.server import (
+    ACTOR_HEADER,
+    GRANT_HEADER,
+    LOCAL_HOST,
+    LOCAL_PORT,
+    LOCAL_URL,
+    MCP_PATH,
+    TASK_HEADER,
+)
 from access_agent.policy.client import PolicyClient
 from access_agent.tickets.service import TicketService
 
-_URL = f"http://{LOCAL_HOST}:{LOCAL_PORT}{MCP_PATH}"
+_URL = LOCAL_URL
 _DENIED = {"status": "denied", "code": "denied", "data": None}
 
 
 def _headers(authority: DispatchAuthority, task_id: UUID) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {authority.subject_token}",
-        ACTOR_HEADER: authority.actor_token,
-        GRANT_HEADER: authority.handle,
-        TASK_HEADER: str(task_id),
-    }
+    return {**transport_headers(authority, task_id), RELEASE_HEADER: RELEASE_SHA256}
 
 
 def _client(headers: dict[str, str]) -> Client[StreamableHttpTransport]:
@@ -114,7 +118,7 @@ def test_catalog_concurrent_sessions_and_transport_boundary(
         fin_headers = _headers(fin_auth, fin_task.task_id)
 
         with httpx2.Client(trust_env=False) as http:
-            for key in eng_headers:
+            for key in transport_headers(eng_auth, eng_task.task_id):
                 incomplete = {k: v for k, v in eng_headers.items() if k != key}
                 assert http.post(mcp, headers=incomplete).status_code == 401
                 duplicate = [*eng_headers.items(), (key.lower(), eng_headers[key])]

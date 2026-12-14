@@ -1,0 +1,189 @@
+[
+  {
+    "annotations": null,
+    "capability": "catalog.read",
+    "description": "Find eligible catalog entries by resource slug or name.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "catalog_lookup",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ok",
+            "denied",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "max_duration_seconds": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "maxLength": 160,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "permission": {
+                    "enum": [
+                      "read",
+                      "use",
+                      "admin"
+                    ],
+                    "type": "string"
+                  },
+                  "slug": {
+                    "maxLength": 64,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "slug",
+                  "name",
+                  "permission",
+                  "max_duration_seconds"
+                ],
+                "type": "object"
+              },
+              "maxItems": 5,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "denied",
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "code"
+      ],
+      "type": "object"
+    },
+    "version": "1"
+  },
+  {
+    "annotations": null,
+    "capability": "resource.inspect",
+    "description": "Read safe metadata for the resource in the confirmed request.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "resource_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource_id"
+      ],
+      "type": "object"
+    },
+    "name": "inspect_resource",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ok",
+            "denied",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "permission": {
+                  "enum": [
+                    "read",
+                    "use",
+                    "admin"
+                  ],
+                  "type": "string"
+                },
+                "risk": {
+                  "enum": [
+                    "low",
+                    "moderate",
+                    "sensitive",
+                    "prohibited"
+                  ],
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "risk",
+                "permission"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "denied",
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "code"
+      ],
+      "type": "object"
+    },
+    "version": "1"
+  }
+]

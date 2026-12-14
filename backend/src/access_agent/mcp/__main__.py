@@ -9,11 +9,8 @@ from access_agent.identity.delegation import DelegatedTokenVerifier
 from access_agent.identity.keycloak import LOCAL_ISSUER, KeycloakIdentity
 from access_agent.identity.local import read_local_secret
 from access_agent.identity.task_grants import TaskGrantVerifier
-from access_agent.mcp.server import create_mcp_app
+from access_agent.mcp.server import LOCAL_HOST, LOCAL_PORT, create_mcp_app
 from access_agent.policy.client import PolicyClient
-
-LOCAL_HOST = "127.0.0.1"
-LOCAL_PORT = 58021
 
 
 def main() -> None:

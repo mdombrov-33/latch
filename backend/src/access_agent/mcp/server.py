@@ -11,7 +11,7 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.http import StarletteWithLifespan
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import Tool
+from fastmcp.tools import Tool, ToolResult
 from mcp import MCPError, types
 from pydantic import Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -28,6 +28,12 @@ from access_agent.identity.task_grants import (
     GrantUse,
     TaskGrantVerifier,
 )
+from access_agent.mcp.manifest import (
+    RELEASE_HEADER,
+    RELEASE_SHA256,
+    ManifestRejected,
+    verify_dispatch_version,
+)
 from access_agent.mcp.reads import (
     CatalogResults,
     MetadataReads,
@@ -38,6 +44,9 @@ from access_agent.policy.client import PolicyUnavailable
 from access_agent.runtime.controls import ControlSuspended
 
 MCP_PATH = "/mcp"
+LOCAL_HOST = "127.0.0.1"
+LOCAL_PORT = 58021
+LOCAL_URL = f"http://{LOCAL_HOST}:{LOCAL_PORT}{MCP_PATH}"
 ACTOR_HEADER = "x-latch-worker"
 GRANT_HEADER = "x-latch-grant"
 TASK_HEADER = "x-latch-task"
@@ -108,9 +117,10 @@ class _TransportGate:
         await self.app(scope, receive, send)
 
 
-class _WorkerInventory(Middleware):
-    def __init__(self, verifier: TaskGrantVerifier) -> None:
+class _ToolBoundary(Middleware):
+    def __init__(self, verifier: TaskGrantVerifier, server: FastMCP) -> None:
         self.verifier = verifier
+        self.server = server
 
     async def on_list_tools(
         self,
@@ -128,16 +138,32 @@ class _WorkerInventory(Middleware):
             ) from None
         return await call_next(context)
 
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[types.CallToolRequestParams],
+        call_next: CallNext[types.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        try:
+            release = get_http_request().headers.getlist(RELEASE_HEADER)
+            tool = await self.server.get_tool(context.message.name)
+            if release != [RELEASE_SHA256] or tool is None:
+                raise ManifestRejected("MCP release is unavailable")
+            verify_dispatch_version(tool.name, tool.version)
+        except ManifestRejected:
+            raise MCPError(code=-32000, message="MCP release mismatch") from None
+        return await call_next(context)
+
 
 def create_mcp_app(verifier: TaskGrantVerifier) -> StarletteWithLifespan:
     server = FastMCP(
         "Latch Access",
         version="1",
-        middleware=[_WorkerInventory(verifier)],
+        list_page_size=1,
         strict_input_validation=True,
         mask_error_details=True,
         on_duplicate="error",
     )
+    server.add_middleware(_ToolBoundary(verifier, server))
     reads = MetadataReads(verifier)
 
     def authorize(scope: DelegatedScope, resource_id: UUID | None = None) -> GrantUse:
