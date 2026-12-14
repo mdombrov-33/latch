@@ -1,0 +1,27 @@
+{
+  "feature": "F020",
+  "run_id": "F020-0cdfda3be982",
+  "at": "2026-12-14T12:42:41+00:00",
+  "spec_sha256": "f3e6125c6c0846e4e29760e549306308fa9403d396364abca7b7aaf813ccd851",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f020_exchange.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 3.362,
+      "log_sha256": "29e30ac6009cee25058192706cf0ec8145fdee5bdd2a1bbbedbba3aaffe2d2d7"
+    }
+  ],
+  "passing": true
+}

@@ -176,13 +176,7 @@ class _LogoutForm(HTMLParser):
             self.session_code = fields.get("value") or ""
 
 
-def test_current_scope_fails_after_external_keycloak_sso_logout(
-    browser: httpx2.Client,
-) -> None:
-    handle = _session(browser)
-    token = _scope(browser)["csrf_token"]
-    before = _row(handle)
-    access, refresh = _provider_tokens(before)
+def _provider_logout(browser: httpx2.Client) -> None:
     page = browser.get(f"{_PROTOCOL}/logout", params={"client_id": BFF_CLIENT_ID})
     form = _LogoutForm()
     form.feed(page.text)
@@ -202,6 +196,16 @@ def test_current_scope_fails_after_external_keycloak_sso_logout(
         action, data={"session_code": form.session_code, "confirmLogout": "yes"}
     )
     assert confirmation.status_code in (200, 302, 303)
+
+
+def test_current_scope_fails_after_external_keycloak_sso_logout(
+    browser: httpx2.Client,
+) -> None:
+    handle = _session(browser)
+    token = _scope(browser)["csrf_token"]
+    before = _row(handle)
+    access, refresh = _provider_tokens(before)
+    _provider_logout(browser)
     response = browser.get("/api/v1/session")
     _error(response, 401, "authentication_required")
     _no_credentials(response, handle, token, access, refresh)

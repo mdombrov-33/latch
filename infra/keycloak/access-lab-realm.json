@@ -19,7 +19,14 @@
       {
         "name": "security_admin"
       }
-    ]
+    ],
+    "client": {
+      "access-mcp": [
+        {
+          "name": "worker"
+        }
+      ]
+    }
   },
   "clients": [
     {
@@ -42,16 +49,26 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "fullScopeAllowed": true,
+      "fullScopeAllowed": false,
       "redirectUris": [
         "http://127.0.0.1:58000/auth/callback"
       ],
       "webOrigins": [],
-      "defaultClientScopes": [],
-      "optionalClientScopes": [],
+      "defaultClientScopes": [
+        "mcp_identity"
+      ],
+      "optionalClientScopes": [
+        "mcp_catalog",
+        "mcp_inspect",
+        "mcp_search",
+        "mcp_grant"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "id.token.signed.response.alg": "RS256"
+        "id.token.signed.response.alg": "RS256",
+        "standard.token.exchange.enabled": "true",
+        "standard.token.exchange.enableRefreshRequestedTokenType": "false",
+        "standard.token.exchange.allowTokenExpirationAfterSubjectTokenExpiration": "false"
       },
       "protocolMappers": [
         {
@@ -100,8 +117,41 @@
       "fullScopeAllowed": false,
       "redirectUris": [],
       "webOrigins": [],
-      "defaultClientScopes": [],
-      "optionalClientScopes": []
+      "defaultClientScopes": [
+        "mcp_worker"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "access.token.lifespan": "300",
+        "client_credentials.use_refresh_token": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "Audience access-mcp",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "access-mcp",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "MCP workload roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "access-mcp",
+            "claim.name": "latch_worker_roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
     },
     {
       "clientId": "access-expiry",
@@ -254,6 +304,147 @@
           "value": "${KC_LAB_SECURITY_ADMIN_PASSWORD}"
         }
       ]
+    },
+    {
+      "username": "service-account-access-worker",
+      "enabled": true,
+      "serviceAccountClientId": "access-worker",
+      "clientRoles": {
+        "access-mcp": [
+          "worker"
+        ]
+      }
     }
-  ]
+  ],
+  "scopeMappings": [
+    {
+      "client": "access-bff",
+      "roles": [
+        "employee",
+        "manager",
+        "security_admin"
+      ]
+    }
+  ],
+  "clientScopeMappings": {
+    "access-mcp": [
+      {
+        "client": "access-worker",
+        "roles": [
+          "worker"
+        ]
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "mcp_identity",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "Delegated subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "Audience access-bff",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "access-bff",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "Audience access-mcp",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "access-mcp",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mcp_catalog",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "mcp_inspect",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "mcp_search",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "mcp_grant",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    },
+    {
+      "name": "mcp_worker",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    }
+  ],
+  "clientProfiles": {
+    "profiles": [
+      {
+        "name": "exchange-downscoping",
+        "executors": [
+          {
+            "executor": "downscope-assertion-grant-enforcer",
+            "configuration": {}
+          }
+        ]
+      }
+    ]
+  },
+  "clientPolicies": {
+    "policies": [
+      {
+        "name": "exchange-downscoping",
+        "enabled": true,
+        "conditions": [
+          {
+            "condition": "grant-type",
+            "configuration": {
+              "grant_types": [
+                "urn:ietf:params:oauth:grant-type:token-exchange"
+              ]
+            }
+          }
+        ],
+        "profiles": [
+          "exchange-downscoping"
+        ]
+      }
+    ]
+  }
 }

@@ -175,7 +175,7 @@ def test_id_token_rejects_wrong_issuer_with_real_key(employee_login: _Login) -> 
         cast(KeySetSerialization, _read_object(f"{_PROTOCOL}/certs"))
     )
     _validated_claims(employee_login.id_token, keys, LOCAL_ISSUER)
-    with pytest.raises(InvalidIdentity, match="ID token validation failed"):
+    with pytest.raises(InvalidIdentity, match="Token validation failed"):
         _validated_claims(employee_login.id_token, keys, f"{LOCAL_ISSUER}-other")
 
 
@@ -197,7 +197,7 @@ def test_login_identity_rejects_invalid_signature(employee_login: _Login) -> Non
     token = ".".join((header, payload, changed + signature[1:]))
     with (
         Session(local_app_engine("latch_app")) as session,
-        pytest.raises(InvalidIdentity, match="ID token validation failed"),
+        pytest.raises(InvalidIdentity, match="Token validation failed"),
     ):
         _IDENTITY.authenticate(session, token, expected_nonce=employee_login.nonce)
 

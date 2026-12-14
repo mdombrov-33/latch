@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from enum import StrEnum
 from hmac import compare_digest
 from typing import cast
 from urllib.parse import urlsplit
@@ -25,7 +26,16 @@ from access_agent.runtime.reliability import (
 
 LOCAL_ISSUER = "http://127.0.0.1:58080/realms/access-lab"
 BFF_CLIENT_ID = "access-bff"
+MCP_CLIENT_ID = "access-mcp"
+WORKER_CLIENT_ID = "access-worker"
 HUMAN_ROLES = frozenset({"employee", "manager", "security_admin"})
+
+
+class DelegatedScope(StrEnum):
+    CATALOG = "mcp_catalog"
+    INSPECT = "mcp_inspect"
+    SEARCH = "mcp_search"
+    GRANT = "mcp_grant"
 
 
 class InvalidIdentity(ValueError):
@@ -52,20 +62,20 @@ def _read_object(url: str) -> dict[str, object]:
         raise InvalidIdentity("OIDC response unavailable") from None
 
 
-def _validated_claims(id_token: str, keys: KeySet, issuer: str) -> dict[str, object]:
+def _validated_claims(token: str, keys: KeySet, issuer: str) -> dict[str, object]:
     try:
-        claims = jwt.decode(id_token, keys, algorithms=["RS256"]).claims
+        claims = jwt.decode(token, keys, algorithms=["RS256"]).claims
         if any(type(claims.get(key)) is not int for key in ("iat", "exp")) or (
             "nbf" in claims and type(claims["nbf"]) is not int
         ):
-            raise InvalidIdentity("Invalid ID token timestamps")
+            raise InvalidIdentity("Invalid token timestamps")
         jwt.JWTClaimsRegistry(
             iss={"essential": True, "value": issuer},
             exp={"essential": True},
             iat={"essential": True},
         ).validate(claims)
     except (JoseError, ValueError, TypeError):
-        raise InvalidIdentity("ID token validation failed") from None
+        raise InvalidIdentity("Token validation failed") from None
     return claims
 
 
@@ -123,19 +133,10 @@ class KeycloakIdentity:
     def authenticate(
         self, session: Session, id_token: str, *, expected_nonce: str
     ) -> HumanIdentity:
-        if not id_token or len(id_token) > 16_384 or not expected_nonce:
-            raise InvalidIdentity("Invalid ID token or nonce")
+        if not expected_nonce:
+            raise InvalidIdentity("Missing ID token nonce")
 
-        try:
-            jwks_uri = cast(str, self.discover()["jwks_uri"])
-            # Fetch current keys on each interactive validation so rotation takes effect.
-            keys = KeySet.import_key_set(
-                cast(KeySetSerialization, _read_object(jwks_uri))
-            )
-        except (JoseError, OSError, ValueError, TypeError, KeyError):
-            raise InvalidIdentity("OIDC provider validation failed") from None
-
-        claims = _validated_claims(id_token, keys, self.issuer)
+        claims = self.signed_claims(id_token)
         if claims.get("aud") not in (BFF_CLIENT_ID, [BFF_CLIENT_ID]) or (
             "azp" in claims and claims["azp"] != BFF_CLIENT_ID
         ):
@@ -182,3 +183,17 @@ class KeycloakIdentity:
             user.version,
             sid if isinstance(sid, str) and 0 < len(sid) <= 255 else None,
         )
+
+    def signed_claims(self, token: str) -> dict[str, object]:
+        """Validate realm signature and times before the caller checks token purpose."""
+        if not token or len(token) > 16_384:
+            raise InvalidIdentity("Invalid token size")
+        try:
+            jwks_uri = cast(str, self.discover()["jwks_uri"])
+            # Use current provider keys so rotation takes effect at validation.
+            keys = KeySet.import_key_set(
+                cast(KeySetSerialization, _read_object(jwks_uri))
+            )
+        except (JoseError, OSError, ValueError, TypeError, KeyError):
+            raise InvalidIdentity("OIDC provider validation failed") from None
+        return _validated_claims(token, keys, self.issuer)

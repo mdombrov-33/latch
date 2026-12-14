@@ -22,7 +22,7 @@ from test_f006_keycloak import _credentials, _LoginForm
 from access_agent.db.local import local_app_engine
 from access_agent.db.models import BrowserSession, LoginTransaction, User
 from access_agent.db.seed import seed_catalog
-from access_agent.identity.keycloak import BFF_CLIENT_ID, LOCAL_ISSUER
+from access_agent.identity.keycloak import BFF_CLIENT_ID, LOCAL_ISSUER, DelegatedScope
 from access_agent.identity.oauth import LOCAL_ORIGIN
 from access_agent.identity.routes import LOGIN_COOKIE, SESSION_COOKIE, _local_env
 from access_agent.identity.sessions import SessionKeys
@@ -111,7 +111,8 @@ def _login(
     assert authorization.startswith(f"{LOCAL_ISSUER}/protocol/openid-connect/auth?")
     params = parse_qs(urlsplit(authorization).query)
     assert params["code_challenge_method"] == ["S256"]
-    assert params["scope"] == ["openid"]
+    assert len(params["scope"]) == 1
+    assert set(params["scope"][0].split()) == {"openid", *DelegatedScope}
     page = client.get(authorization)
     form = _LoginForm()
     form.feed(page.text)

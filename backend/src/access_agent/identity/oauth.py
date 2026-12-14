@@ -11,7 +11,12 @@ from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuth2Client
 from authlib.oauth2 import OAuth2Error
 
-from access_agent.identity.keycloak import BFF_CLIENT_ID, LOCAL_ISSUER, KeycloakIdentity
+from access_agent.identity.keycloak import (
+    BFF_CLIENT_ID,
+    LOCAL_ISSUER,
+    DelegatedScope,
+    KeycloakIdentity,
+)
 from access_agent.runtime.reliability import (
     CircuitOpen,
     Dependency,
@@ -20,6 +25,7 @@ from access_agent.runtime.reliability import (
 )
 
 LOCAL_ORIGIN = "http://127.0.0.1:58000"
+BROWSER_SCOPE = " ".join(("openid", *DelegatedScope))
 
 
 class OAuthRejected(ValueError):
@@ -88,7 +94,7 @@ class BrowserOAuth:
         with OAuth2Client(
             BFF_CLIENT_ID,
             redirect_uri=f"{self.origin}/auth/callback",
-            scope="openid",
+            scope=BROWSER_SCOPE,
             code_challenge_method="S256",
             trust_env=False,
             follow_redirects=False,
@@ -112,7 +118,6 @@ class BrowserOAuth:
                 BFF_CLIENT_ID,
                 self.secret,
                 redirect_uri=f"{self.origin}/auth/callback",
-                scope="openid",
                 code_challenge_method="S256",
                 token_endpoint_auth_method="client_secret_basic",
                 trust_env=False,
