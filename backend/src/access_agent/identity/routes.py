@@ -28,6 +28,7 @@ from access_agent.identity.oauth import (
 from access_agent.identity.sessions import (
     LOGIN_AGE,
     SESSION_AGE,
+    AuthenticatedSession,
     BrowserSessions,
     SessionInfo,
     SessionKeys,
@@ -94,6 +95,23 @@ def _sessions() -> BrowserSessions:
         SQLAlchemyError,
     ):
         raise ProviderUnavailable("BFF configuration unavailable") from None
+
+
+def authenticate_browser(
+    request: Request, *, write: bool = False
+) -> tuple[BrowserSessions, AuthenticatedSession]:
+    handle = request.cookies.get(SESSION_COOKIE)
+    if not handle:
+        raise SessionRejected("Session required")
+    sessions = _sessions()
+    authenticated = sessions.authenticate(handle)
+    if write:
+        sessions.validate_write(
+            authenticated,
+            request.headers.getlist("origin"),
+            request.headers.getlist("x-csrf-token"),
+        )
+    return sessions, authenticated
 
 
 def _error(status: Literal[400, 401, 403, 503]) -> JSONResponse:

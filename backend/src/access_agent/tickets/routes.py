@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from access_agent.domain.task import TaskState
 from access_agent.identity.keycloak import InvalidIdentity
 from access_agent.identity.oauth import ProviderUnavailable
-from access_agent.identity.routes import _HEADERS, SESSION_COOKIE, _error, _sessions
+from access_agent.identity.routes import _HEADERS, _error, authenticate_browser
 from access_agent.identity.sessions import (
     AuthenticatedSession,
     SessionRejected,
@@ -96,17 +96,7 @@ router = APIRouter(prefix="/api/v1/tickets", route_class=_TicketRoute)
 def _authorize(
     request: Request, *, write: bool = False
 ) -> tuple[TicketService, AuthenticatedSession]:
-    handle = request.cookies.get(SESSION_COOKIE)
-    if not handle:
-        raise SessionRejected("Session required")
-    sessions = _sessions()
-    authenticated = sessions.authenticate(handle)
-    if write:
-        sessions.validate_write(
-            authenticated,
-            request.headers.getlist("origin"),
-            request.headers.getlist("x-csrf-token"),
-        )
+    sessions, authenticated = authenticate_browser(request, write=write)
     return TicketService(sessions), authenticated
 
 

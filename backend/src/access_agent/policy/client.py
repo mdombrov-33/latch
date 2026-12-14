@@ -1,6 +1,8 @@
 """Evaluate private OPA decisions and require explicit allow before an effect."""
 
+import os
 from dataclasses import dataclass
+from functools import cache
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -83,3 +85,15 @@ class PolicyClient:
         if decision.effect != "allow":
             raise PolicyDenied("Policy did not authorize this effect")
         return decision
+
+
+@cache
+def configured_policy() -> PolicyClient:
+    try:
+        return PolicyClient(
+            os.environ["LATCH_OPA_ORIGIN"],
+            os.environ["LATCH_OPA_POLICY_VERSION"],
+            allow_local_http=os.environ.get("LATCH_LOCAL_BFF") == "1",
+        )
+    except (KeyError, ValueError):
+        raise PolicyUnavailable("OPA policy is not configured") from None

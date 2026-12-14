@@ -199,7 +199,7 @@ class ResourceConsumer:
             )
 
 
-def _catalog_projection(
+def catalog_projection(
     department_id: UUID | None,
 ) -> Select[Resource, str]:
     return (
@@ -229,7 +229,7 @@ def _catalog_projection(
     )
 
 
-def _candidate(row: Resource, department: str | None) -> _Candidate:
+def catalog_candidate(row: Resource, department: str | None) -> _Candidate:
     return _Candidate(
         ResourceScope.model_validate(
             {
@@ -249,11 +249,11 @@ def _candidate(row: Resource, department: str | None) -> _Candidate:
 
 def _candidates(db: Session, department_id: UUID | None) -> list[_Candidate]:
     rows = db.execute(
-        _catalog_projection(department_id).order_by(Resource.slug).limit(65)
+        catalog_projection(department_id).order_by(Resource.slug).limit(65)
     ).all()
     if len(rows) > 64:
         raise PolicyUnavailable("Catalog exceeds the supported size")
-    return [_candidate(row, department) for row, department in rows]
+    return [catalog_candidate(row, department) for row, department in rows]
 
 
 def _resource(
@@ -263,14 +263,14 @@ def _resource(
     permission: CatalogOperation,
 ) -> ResourceScope:
     record = db.execute(
-        _catalog_projection(department_id).where(
+        catalog_projection(department_id).where(
             Resource.id == resource_id, Resource.permission == permission
         )
     ).one_or_none()
     if record is None:
         raise PolicyDenied("Resource unavailable")
     row, department = record
-    return _candidate(row, department).scope
+    return catalog_candidate(row, department).scope
 
 
 @dataclass(frozen=True, slots=True)

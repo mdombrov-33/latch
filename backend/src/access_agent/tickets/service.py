@@ -2,8 +2,6 @@
 
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as Base64Error
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -13,6 +11,7 @@ from sqlalchemy.orm import Session, load_only
 
 from access_agent.db.audit import AuditEntry, append_audit
 from access_agent.db.models import AccessTask, Intent, Outbox, Resource, Ticket, User
+from access_agent.db.transactions import workflow_transaction
 from access_agent.domain.intent import (
     CanonicalIntent,
     InvalidIntent,
@@ -79,22 +78,22 @@ class InvalidCursor(ValueError):
     """The list cursor did not use the API's encoding."""
 
 
-def _cursor(at: datetime, ticket_id: UUID) -> str:
+def encode_cursor(at: datetime, ticket_id: UUID) -> str:
     return urlsafe_b64encode(f"{at.isoformat()}|{ticket_id}".encode()).decode()
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
+def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
     try:
         timestamp, identifier = urlsafe_b64decode(cursor).decode().split("|")
         at, ticket_id = datetime.fromisoformat(timestamp), UUID(identifier)
-        if at.utcoffset() != timedelta(0) or _cursor(at, ticket_id) != cursor:
+        if at.utcoffset() != timedelta(0) or encode_cursor(at, ticket_id) != cursor:
             raise ValueError
         return at, ticket_id
     except (UnicodeError, ValueError, Base64Error):
         raise InvalidCursor from None
 
 
-def _status(task: AccessTask) -> TicketStatus:
+def ticket_status(task: AccessTask) -> TicketStatus:
     return TicketStatus(
         ticket_id=task.ticket_id,
         task_id=task.id,
@@ -105,14 +104,14 @@ def _status(task: AccessTask) -> TicketStatus:
 
 def _summary(ticket: Ticket, task: AccessTask) -> TicketSummary:
     return TicketSummary(
-        **_status(task).model_dump(),
+        **ticket_status(task).model_dump(),
         created_at=ticket.created_at,
         updated_at=task.updated_at,
         deadline_at=task.deadline_at,
     )
 
 
-def _transition(
+def transition_task(
     task: AccessTask, target: TaskState, expected: int, now: datetime
 ) -> None:
     try:
@@ -126,7 +125,7 @@ def _transition(
     task.updated_at = now
 
 
-def _intent(db: Session, task: AccessTask) -> Intent | None:
+def current_intent(db: Session, task: AccessTask) -> Intent | None:
     if task.intent_version is None:
         return None
     return db.scalar(
@@ -182,17 +181,20 @@ def _canonical(
     )
 
 
-def _signal(
+def signal_task(
     db: Session,
     task: AccessTask,
     kind: str,
     intent: Intent | None = None,
     *,
     event_id: UUID | None = None,
+    approval_id: UUID | None = None,
 ) -> None:
     payload = {"task_id": str(task.id)}
     if intent is not None:
         payload["intent_id"] = str(intent.id)
+    if approval_id is not None:
+        payload["approval_id"] = str(approval_id)
     # The API role can append outbox work with no read access to the queue.
     db.execute(
         insert(Outbox)
@@ -233,19 +235,9 @@ class TicketService:
     def __init__(self, sessions: BrowserSessions) -> None:
         self.sessions = sessions
 
-    @contextmanager
-    def _transaction(self, *, write: bool) -> Iterator[Session]:
-        with Session(self.sessions.engine) as db, db.begin():
-            if not write:
-                db.execute(
-                    text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                )
-            db.execute(text("SET LOCAL statement_timeout = '3s'"))
-            yield db
-
     def create(self, session: AuthenticatedSession, body: CreateTicket) -> TicketStatus:
         fingerprint = sha256(body.message.encode()).digest()
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             # Serialize global and per-owner admission across processes before counting.
             db.execute(text("SELECT pg_advisory_xact_lock(187383154, 1)"))
             owner, _, session_deadline = self.sessions.recheck(
@@ -263,7 +255,7 @@ class TicketService:
                 if existing is not None:
                     if existing[0] != fingerprint:
                         raise TicketConflict
-                    return _status(existing[1])
+                    return ticket_status(existing[1])
             now = database_now(db)
             if now >= session_deadline:
                 raise SessionRejected("Session expired during intake")
@@ -314,8 +306,8 @@ class TicketService:
             db.flush()
             db.add(task)
             db.flush()
-            _signal(db, task, "ticket_received")
-            return _status(task)
+            signal_task(db, task, "ticket_received")
+            return ticket_status(task)
 
     def list(
         self,
@@ -325,7 +317,7 @@ class TicketService:
         limit: int,
         state: TaskState | None,
     ) -> TicketPage:
-        with self._transaction(write=False) as db:
+        with workflow_transaction(self.sessions.engine, write=False) as db:
             owner, _, _ = self.sessions.recheck(db, session)
             query = (
                 select(Ticket, AccessTask)
@@ -338,14 +330,16 @@ class TicketService:
                 query = query.where(AccessTask.state == state)
             if cursor is not None:
                 query = query.where(
-                    tuple_(Ticket.created_at, Ticket.id) < _decode_cursor(cursor)
+                    tuple_(Ticket.created_at, Ticket.id) < decode_cursor(cursor)
                 )
             rows = db.execute(query).all()
             items = [_summary(ticket, task) for ticket, task in rows[:limit]]
             last = items[-1] if len(rows) > limit else None
             return TicketPage(
                 items=items,
-                next_cursor=_cursor(last.created_at, last.ticket_id) if last else None,
+                next_cursor=encode_cursor(last.created_at, last.ticket_id)
+                if last
+                else None,
             )
 
     def _owned(
@@ -376,9 +370,9 @@ class TicketService:
         return owner, ticket, task, session_deadline
 
     def detail(self, session: AuthenticatedSession, ticket_id: UUID) -> TicketDetail:
-        with self._transaction(write=False) as db:
+        with workflow_transaction(self.sessions.engine, write=False) as db:
             owner, ticket, task, _ = self._owned(db, session, ticket_id, write=False)
-            intent = _intent(db, task)
+            intent = current_intent(db, task)
             preview = None
             if intent is not None and task.state not in {
                 TaskState.INTERPRETING,
@@ -418,17 +412,17 @@ class TicketService:
     def clarify(
         self, session: AuthenticatedSession, ticket_id: UUID, body: ClarifyTicket
     ) -> TicketStatus:
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             _, ticket, task, _ = self._owned(db, session, ticket_id, write=True)
             if task.state not in _CLARIFIABLE:
                 raise TicketConflict
             old_intent = (
-                _intent(db, task)
+                current_intent(db, task)
                 if task.state == TaskState.AWAITING_CONFIRMATION
                 else None
             )
             now = database_now(db)
-            _transition(task, TaskState.INTERPRETING, body.expected_version, now)
+            transition_task(task, TaskState.INTERPRETING, body.expected_version, now)
             ticket.clarification = body.message
             ticket.updated_at = now
             ticket.version += 1
@@ -438,20 +432,20 @@ class TicketService:
                 if old_intent
                 else None
             )
-            _signal(db, task, "ticket_clarified", event_id=event_id)
-            return _status(task)
+            signal_task(db, task, "ticket_clarified", event_id=event_id)
+            return ticket_status(task)
 
     def confirm(
         self, session: AuthenticatedSession, ticket_id: UUID, body: ConfirmTicket
     ) -> TicketStatus:
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             owner, _, task, deadline = self._owned(db, session, ticket_id, write=True)
             if (
                 task.state != TaskState.AWAITING_CONFIRMATION
                 or task.version != body.expected_version
             ):
                 raise TicketConflict
-            intent = _intent(db, task)
+            intent = current_intent(db, task)
             if (
                 intent is None
                 or intent.confirmed_at is not None
@@ -485,42 +479,44 @@ class TicketService:
                 raise SessionRejected("Session expired during confirmation")
             if now >= task.deadline_at:
                 raise TicketConflict
-            _transition(task, TaskState.INVESTIGATING, body.expected_version, now)
+            transition_task(task, TaskState.INVESTIGATING, body.expected_version, now)
             intent.confirmed_at, intent.confirmed_by = now, owner.id
             task.session_id = session.session_id
             event_id = _audit(db, task, "intent_confirmed", intent)
-            _signal(db, task, "intent_confirmed", intent, event_id=event_id)
-            return _status(task)
+            signal_task(db, task, "intent_confirmed", intent, event_id=event_id)
+            return ticket_status(task)
 
     def cancel(
         self, session: AuthenticatedSession, ticket_id: UUID, expected: int
     ) -> TicketStatus:
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             _, _, task, _ = self._owned(db, session, ticket_id, write=True)
             previous = task.state
             now = database_now(db)
-            _transition(task, TaskState.CANCELLED, expected, now)
+            transition_task(task, TaskState.CANCELLED, expected, now)
             task.clarification_fields = None
             intent = (
-                _intent(db, task) if previous != TaskState.NEEDS_CLARIFICATION else None
+                current_intent(db, task)
+                if previous != TaskState.NEEDS_CLARIFICATION
+                else None
             )
             if intent is not None:
                 _audit(db, task, "intent_invalidated", intent)
             event_id = _audit(db, task, "task_cancelled")
-            _signal(db, task, "task_cancelled", event_id=event_id)
-            return _status(task)
+            signal_task(db, task, "task_cancelled", event_id=event_id)
+            return ticket_status(task)
 
     def begin_interpretation(self, task_id: UUID, expected: int) -> TicketStatus:
         """Internal entry point for a trusted worker. The HTTP layer never calls it."""
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             task = db.get(AccessTask, task_id, with_for_update=True)
             if task is None:
                 raise TicketNotFound
             now = database_now(db)
             if task.state != TaskState.RECEIVED or now >= task.deadline_at:
                 raise TicketConflict
-            _transition(task, TaskState.INTERPRETING, expected, now)
-            return _status(task)
+            transition_task(task, TaskState.INTERPRETING, expected, now)
+            return ticket_status(task)
 
     def record_interpretation(
         self,
@@ -529,7 +525,7 @@ class TicketService:
         result: IntentProposal | tuple[ClarificationField, ...] | None,
     ) -> TicketStatus:
         """Accept a validated interpretation, clarification fields, or unsupported intent."""
-        with self._transaction(write=True) as db:
+        with workflow_transaction(self.sessions.engine, write=True) as db:
             requester_id = db.scalar(
                 select(AccessTask.requester_id).where(AccessTask.id == task_id)
             )
@@ -588,5 +584,5 @@ class TicketService:
 
             if now >= task.deadline_at:
                 raise TicketConflict
-            _transition(task, target, expected, now)
-            return _status(task)
+            transition_task(task, target, expected, now)
+            return ticket_status(task)

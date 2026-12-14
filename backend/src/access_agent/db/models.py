@@ -412,6 +412,13 @@ class Intent(Base):
     __tablename__ = "intents"
     __table_args__ = (
         UniqueConstraint("task_id", "version", name="uq_intents_task_version"),
+        UniqueConstraint(
+            "id",
+            "task_id",
+            "canonical_hash",
+            "resource_version",
+            name="uq_intents_proposal_binding",
+        ),
         ForeignKeyConstraint(
             ["task_id", "requester_id"],
             [f"{APP_SCHEMA}.tasks.id", f"{APP_SCHEMA}.tasks.requester_id"],
@@ -461,3 +468,139 @@ class Intent(Base):
             f"{APP_SCHEMA}.users.id", name="fk_intents_confirmer", ondelete="RESTRICT"
         )
     )
+
+
+class Proposal(Base):
+    __tablename__ = "proposals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["intent_id", "task_id", "intent_hash", "resource_version"],
+            [
+                f"{APP_SCHEMA}.intents.{column}"
+                for column in ("id", "task_id", "canonical_hash", "resource_version")
+            ],
+            name="fk_proposals_intent_binding",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "task_id", "review_version", name="uq_proposals_review_version"
+        ),
+        UniqueConstraint("intent_id", "proposal_hash", name="uq_proposals_digest"),
+        UniqueConstraint(
+            "id",
+            "task_id",
+            "intent_id",
+            "kind",
+            "proposal_hash",
+            "resource_version",
+            "policy_version",
+            "expires_at",
+            name="uq_proposals_approval_binding",
+        ),
+        CheckConstraint(
+            "review_version >= 1 AND expires_at > created_at "
+            "AND action = 'access.grant' AND kind IN ('manager', 'security') "
+            "AND proposal_hash ~ '^[0-9a-f]{64}$' "
+            "AND policy_version ~ '^[a-z0-9][a-z0-9.-]{0,31}$'",
+            name="ck_proposals_binding",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(evidence_refs) = 'array' AND jsonb_array_length(evidence_refs) <= 20",
+            name="ck_proposals_evidence_refs",
+        ),
+        Index("ix_proposals_kind_created", "kind", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    task_id: Mapped[UUID]
+    intent_id: Mapped[UUID]
+    action: Mapped[str] = mapped_column(Text)
+    intent_hash: Mapped[str] = mapped_column(Text)
+    resource_version: Mapped[int]
+    policy_version: Mapped[str] = mapped_column(Text)
+    review_version: Mapped[int]
+    kind: Mapped[str] = mapped_column(Text)
+    evidence_refs: Mapped[list[str]] = mapped_column(JSONB)
+    proposal_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ApprovalDecision(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            [
+                "proposal_id",
+                "task_id",
+                "intent_id",
+                "kind",
+                "proposal_hash",
+                "resource_version",
+                "policy_version",
+                "expires_at",
+            ],
+            [
+                f"{APP_SCHEMA}.proposals.{column}"
+                for column in (
+                    "id",
+                    "task_id",
+                    "intent_id",
+                    "kind",
+                    "proposal_hash",
+                    "resource_version",
+                    "policy_version",
+                    "expires_at",
+                )
+            ],
+            name="fk_approvals_proposal_binding",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["task_id", "requester_id"],
+            [f"{APP_SCHEMA}.tasks.id", f"{APP_SCHEMA}.tasks.requester_id"],
+            name="fk_approvals_task_requester",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("proposal_id", name="uq_approvals_proposal"),
+        CheckConstraint(
+            "reviewer_id <> requester_id AND reviewer_version >= 1 AND version >= 1 "
+            "AND decided_at < expires_at AND decision IN ('approved', 'rejected') "
+            "AND (consumed_at IS NULL OR (decision = 'approved' AND consumed_at >= decided_at "
+            "AND consumed_at < expires_at)) "
+            "AND (invalidated_at IS NULL OR invalidated_at >= decided_at)",
+            name="ck_approvals_decision",
+        ),
+        CheckConstraint(
+            "reason IS NULL OR char_length(reason) BETWEEN 1 AND 1000",
+            name="ck_approvals_reason",
+        ),
+        Index("ix_approvals_task_expiry", "task_id", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    task_id: Mapped[UUID]
+    intent_id: Mapped[UUID]
+    proposal_id: Mapped[UUID]
+    requester_id: Mapped[UUID]
+    reviewer_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id", name="fk_approvals_reviewer", ondelete="RESTRICT"
+        )
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    proposal_hash: Mapped[str] = mapped_column(Text)
+    resource_version: Mapped[int]
+    policy_version: Mapped[str] = mapped_column(Text)
+    reviewer_version: Mapped[int]
+    decision: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(server_default=text("1"))
