@@ -56,6 +56,10 @@ class SessionRejected(ValueError):
     """The request does not carry a usable login or session."""
 
 
+class WriteForbidden(ValueError):
+    """The request failed the browser write checks."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class SessionKeys:
     active: str
@@ -111,6 +115,13 @@ class _Refresh:
     version: int
     started: datetime
     token: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _OnlineCheck:
+    version: int
+    access: str
+    subject: str
 
 
 class BrowserSessions:
@@ -272,11 +283,12 @@ class BrowserSessions:
             raise SessionRejected("Invalid session")
         with Session(self.engine) as db, db.begin():
             row, now = self._locked(db, handle)
-            if now < row.access_expires_at:
-                return self._info(db, row, handle, now)
             self._identity(db, row)
             attempt: _Refresh | None = None
-            if (
+            check: _OnlineCheck | None = None
+            if now < row.access_expires_at:
+                check = self._online_check(row)
+            elif (
                 row.refresh_started_at is None
                 and row.encrypted_refresh_token is not None
             ):
@@ -294,11 +306,30 @@ class BrowserSessions:
             else:
                 row.revoked_at = now
                 row.version += 1
-        if attempt is None:
+        if attempt is not None:
+            check = self._refresh(handle, attempt)
+        if check is None:
             raise SessionRejected("Session requires a new login")
-        return self._refresh(handle, attempt)
+        try:
+            self.oauth.validate_session(check.access, check.subject)
+        except OAuthRejected:
+            raise SessionRejected("Provider session requires a new login") from None
+        # The provider call runs outside the transaction. Recheck local authority
+        # so a concurrent refresh or logout cannot make the result stale.
+        with Session(self.engine) as db, db.begin():
+            row, now = self._locked(db, handle)
+            if row.version != check.version or now >= row.access_expires_at:
+                raise ProviderUnavailable("Session changed during online check")
+            return self._info(db, row, handle, now)
 
-    def _refresh(self, handle: str, attempt: _Refresh) -> SessionInfo:
+    def _online_check(self, row: BrowserSession) -> _OnlineCheck:
+        return _OnlineCheck(
+            row.version,
+            self.keys.open(row.encrypted_access_token, row.id, "access", row.key_id),
+            row.keycloak_sub,
+        )
+
+    def _refresh(self, handle: str, attempt: _Refresh) -> _OnlineCheck:
         # Persist the reservation before releasing the row lock. A crash or ambiguous
         # exchange must never cause another process to send the same refresh token.
         try:
@@ -332,4 +363,32 @@ class BrowserSessions:
             row.csrf_digest = _digest(self.keys.csrf(handle, row.key_id))
             row.refresh_started_at = None
             row.version += 1
-            return self._info(db, row, handle, now)
+            return self._online_check(row)
+
+    def logout(
+        self, handle: str, *, origins: list[str], csrf_tokens: list[str]
+    ) -> None:
+        if not _OPAQUE.fullmatch(handle):
+            raise SessionRejected("Invalid session")
+        if origins != [self.oauth.origin] or len(csrf_tokens) != 1:
+            raise WriteForbidden("Origin and CSRF token required")
+        with Session(self.engine, expire_on_commit=False) as db, db.begin():
+            row, now = self._locked(db, handle)
+            csrf = csrf_tokens[0]
+            if not re.fullmatch(r"[0-9a-f]{64}", csrf) or not compare_digest(
+                _digest(csrf), row.csrf_digest
+            ):
+                raise WriteForbidden("Invalid CSRF binding")
+            # Delegated authority must resolve this live session at use time.
+            row.revoked_at = now
+            row.version += 1
+
+        if row.encrypted_refresh_token is not None:
+            try:
+                refresh = self.keys.open(
+                    row.encrypted_refresh_token, row.id, "refresh", row.key_id
+                )
+                self.oauth.revoke(refresh)
+            except ProviderUnavailable:
+                # Local revocation has already committed, including during IdP failure.
+                pass

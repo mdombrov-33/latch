@@ -1,0 +1,27 @@
+{
+  "feature": "F008",
+  "run_id": "F008-79e20de11a00",
+  "at": "2026-12-14T03:16:40+00:00",
+  "spec_sha256": "0a91c37c49fabfdee4a8eedac8fd5d9fab2392e8b5a5d3c5971237651ca169f7",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f008_session_scope.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 2.879,
+      "log_sha256": "471a481c2189a559fed3479f5dcc2cce53b2bd9c8e1358292d9af613177be5f2"
+    }
+  ],
+  "passing": true
+}

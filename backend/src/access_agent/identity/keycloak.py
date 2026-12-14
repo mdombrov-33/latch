@@ -111,6 +111,8 @@ class KeycloakIdentity:
                 "jwks_uri": f"{protocol}/certs",
                 "authorization_endpoint": f"{protocol}/auth",
                 "token_endpoint": f"{protocol}/token",
+                "userinfo_endpoint": f"{protocol}/userinfo",
+                "revocation_endpoint": f"{protocol}/revoke",
             }
             if any(metadata.get(name) != url for name, url in expected.items()):
                 raise InvalidIdentity("OIDC discovery disagrees with configured issuer")

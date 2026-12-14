@@ -130,3 +130,47 @@ class BrowserOAuth:
         if tokens.refresh == previous:
             raise ProviderUnavailable("Provider did not rotate the refresh token")
         return tokens
+
+    def validate_session(self, access: str, subject: str) -> None:
+        """Ask Keycloak whether the access token still has a live user session."""
+        try:
+            endpoint = cast(str, self.identity.discover()["userinfo_endpoint"])
+            with httpx2.Client(
+                trust_env=False, follow_redirects=False, timeout=5
+            ) as client:
+                response = client.get(
+                    endpoint,
+                    headers={
+                        "Authorization": f"Bearer {access}",
+                        "Accept": "application/json",
+                    },
+                )
+            if response.status_code == 401:
+                raise OAuthRejected("Provider session is inactive")
+            response.raise_for_status()
+            payload = response.json()
+        except OAuthRejected:
+            raise
+        except (httpx2.HTTPError, ValueError):
+            raise ProviderUnavailable("Provider session check failed") from None
+        if not isinstance(payload, dict) or not isinstance(payload.get("sub"), str):
+            raise ProviderUnavailable("Invalid provider session response")
+        if payload["sub"] != subject:
+            raise OAuthRejected("Provider session subject mismatch")
+
+    def revoke(self, refresh: str) -> None:
+        try:
+            endpoint = cast(str, self.identity.discover()["revocation_endpoint"])
+            with httpx2.Client(
+                auth=(BFF_CLIENT_ID, self.secret),
+                trust_env=False,
+                follow_redirects=False,
+                timeout=5,
+            ) as client:
+                response = client.post(
+                    endpoint,
+                    data={"token": refresh, "token_type_hint": "refresh_token"},
+                )
+            response.raise_for_status()
+        except (httpx2.HTTPError, ValueError):
+            raise ProviderUnavailable("Provider revocation failed") from None

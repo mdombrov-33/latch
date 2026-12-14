@@ -32,6 +32,7 @@ from access_agent.identity.sessions import (
     SessionInfo,
     SessionKeys,
     SessionRejected,
+    WriteForbidden,
 )
 
 router = APIRouter()
@@ -95,10 +96,11 @@ def _sessions() -> BrowserSessions:
         raise ProviderUnavailable("BFF configuration unavailable") from None
 
 
-def _error(status: Literal[400, 401, 503]) -> JSONResponse:
+def _error(status: Literal[400, 401, 403, 503]) -> JSONResponse:
     code, message = {
         400: ("invalid_login", "Login could not be completed. Start a new login."),
         401: ("authentication_required", "Sign in to continue."),
+        403: ("write_forbidden", "Request could not be authorized."),
         503: (
             "authentication_unavailable",
             "Authentication is temporarily unavailable.",
@@ -168,3 +170,26 @@ def current(request: Request) -> Response:
     except (ProviderUnavailable, SQLAlchemyError):
         return _error(503)
     return JSONResponse(info.model_dump(mode="json"), headers=_HEADERS)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request) -> Response:
+    handle = request.cookies.get(SESSION_COOKIE)
+    if not handle:
+        return _error(401)
+    try:
+        _sessions().logout(
+            handle,
+            origins=request.headers.getlist("origin"),
+            csrf_tokens=request.headers.getlist("x-csrf-token"),
+        )
+    except SessionRejected:
+        return _error(401)
+    except WriteForbidden:
+        return _error(403)
+    except (ProviderUnavailable, SQLAlchemyError):
+        return _error(503)
+    response = Response(status_code=204, headers=_HEADERS)
+    _cookie(response, SESSION_COOKIE, "", 0)
+    _cookie(response, LOGIN_COOKIE, "", 0)
+    return response
