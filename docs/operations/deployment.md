@@ -6,8 +6,16 @@ Migrations: one explicit job `uv run --locked alembic upgrade head` with migrati
 
 ## Disposable PostgreSQL
 
-Run `just up` with local Docker available. It creates `.local/postgres.env` with generated credentials, synchronizes the locked Python environment, and starts the `local-db` profile on `127.0.0.1:55432`. Once PostgreSQL is healthy, it provisions the three test databases and four roles. Keep the credential file with the local volume so subsequent starts use the original passwords.
+Run `just up` with local Docker available. It creates `.local/postgres.env` with generated credentials, synchronizes the locked Python environment, and starts the `local-db` profile on `127.0.0.1:55432`. Once PostgreSQL is healthy, it provisions the three test databases and starts Keycloak against its own database and role. Keep the credential files with the local volume so subsequent starts use the original passwords.
 
 Run `just smoke` to check the four role logins, `just test` for the full backend suite, or `just verify F002` to record verification evidence. `just down` removes the Compose container and network and preserves the database volume.
 
-Run `just migrate` after startup to apply the application schema as the migration role. `just seed` adds the synthetic departments, users and catalog in one transaction. Rerunning it preserves existing records. The seed issuer is `https://access-lab.invalid/realms/access-lab`, reserved for local fixtures. Apply the migration before running the schema tests or the full backend suite.
+Run `just migrate` after startup to apply the application schema as the migration role. `just seed` adds the synthetic departments, users, roles and catalog in one transaction. Rerunning it preserves existing records. Apply the migration before running the schema tests or the full backend suite.
+
+## Disposable Keycloak realm
+
+The local profile pins Keycloak 26.8.2. The browser and host backend use the same public issuer, `http://127.0.0.1:58080/realms/access-lab`. Docker DNS `postgres:5432` is used only for Keycloak’s database connection. The BFF client has one callback, `http://127.0.0.1:58000/auth/callback`. HTTP is limited to this loopback lab. The validator requires an HTTPS issuer outside the explicit local configuration.
+
+First startup imports `infra/keycloak/access-lab-realm.json`. It resolves the four confidential client secrets and seven synthetic user passwords from the private `.local/keycloak.env` file. Startup import preserves an existing realm. The application seeds local users against the loopback issuer and stable realm subject IDs. The reserved fixture issuer `https://access-lab.invalid/realms/access-lab` remains available to isolated schema tests.
+
+Run `just verify F006` after `just up` and `just migrate`. The test authenticates through Keycloak’s login form and exchanges the code with PKCE, then passes the resulting ID token to the server-side identity validator. [Keycloak realm import guide](https://www.keycloak.org/server/importExport)

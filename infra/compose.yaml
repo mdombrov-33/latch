@@ -19,6 +19,41 @@ services:
       timeout: 2s
       retries: 20
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    profiles: [local-identity]
+    command: ["start-dev", "--import-realm"]
+    env_file:
+      - path: ../.local/keycloak.env
+        required: false
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/latch_keycloak_test
+      KC_DB_USERNAME: latch_keycloak
+      KC_HOSTNAME: http://127.0.0.1:58080
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:58080:8080"
+    volumes:
+      - ./keycloak/access-lab-realm.json:/opt/keycloak/data/import/access-lab-realm.json:ro
+    networks: [database]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r response <&3
+          [[ "$$response" == "HTTP/1.1 200 "* ]]
+      interval: 3s
+      timeout: 2s
+      start_period: 30s
+      retries: 30
+
 networks:
   database:
     driver: bridge

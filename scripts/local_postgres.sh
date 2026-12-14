@@ -19,10 +19,11 @@ compose() {
 
 case "$1" in
     up)
-        compose up -d --wait --wait-timeout 60
+        compose up -d --wait --wait-timeout 60 postgres
         compose exec -T postgres psql -X -q -v ON_ERROR_STOP=1 \
             -U postgres -d postgres -f /opt/latch/bootstrap.sql
+        compose --profile local-identity up -d --wait --wait-timeout 150 keycloak
         ;;
-    down) compose down ;;
+    down) compose --profile local-identity down ;;
     *) echo "Expected up or down" >&2; exit 2 ;;
 esac

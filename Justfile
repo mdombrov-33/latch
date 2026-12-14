@@ -28,6 +28,7 @@ design:
 
 bootstrap:
     python3 scripts/bootstrap_postgres.py
+    python3 scripts/bootstrap_keycloak.py
     cd backend && uv sync --locked
 up: bootstrap
     sh scripts/local_postgres.sh up

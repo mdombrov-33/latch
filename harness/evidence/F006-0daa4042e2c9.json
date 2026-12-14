@@ -1,0 +1,27 @@
+{
+  "feature": "F006",
+  "run_id": "F006-0daa4042e2c9",
+  "at": "2026-12-14T02:48:36+00:00",
+  "spec_sha256": "a1d8780e2b506188398435bea706aeea4950accf96f55a02543916eff1276edb",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f006_keycloak.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 1.58,
+      "log_sha256": "491b9540f1a8affa774adf93881c0ff94742ef95ebbf4986f2555d8f3bc3edd0"
+    }
+  ],
+  "passing": true
+}

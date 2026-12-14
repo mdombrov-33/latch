@@ -7,7 +7,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from access_agent.db.local import local_app_engine
-from access_agent.db.models import Department, Resource, User
+from access_agent.db.models import Department, Resource, User, UserRole
+from access_agent.identity.keycloak import LOCAL_ISSUER
 
 SEED_ISSUER = "https://access-lab.invalid/realms/access-lab"
 
@@ -33,7 +34,7 @@ _RESOURCES = (
 )
 
 
-def seed_catalog(session: Session) -> None:
+def seed_catalog(session: Session, *, issuer: str = SEED_ISSUER) -> None:
     # Conflict handling preserves authoritative edits and makes repeated inserts safe.
     session.execute(
         insert(Department).on_conflict_do_nothing(index_elements=[Department.slug]),
@@ -48,18 +49,38 @@ def seed_catalog(session: Session) -> None:
         )
     }
 
-    session.execute(
-        insert(User).on_conflict_do_nothing(index_elements=[User.issuer, User.subject]),
+    new_users = session.execute(
+        insert(User)
+        .on_conflict_do_nothing(index_elements=[User.issuer, User.subject])
+        .returning(User.id, User.subject),
         [
             {
-                "issuer": SEED_ISSUER,
+                "issuer": issuer,
                 "subject": str(uuid5(NAMESPACE_URL, f"{SEED_ISSUER}/{key}")),
                 "display_name": name,
                 "department_id": department_ids[department] if department else None,
             }
             for key, name, department in _USERS
         ],
-    )
+    ).all()
+    roles_by_subject = {
+        str(uuid5(NAMESPACE_URL, f"{SEED_ISSUER}/{key}")): (
+            "security_admin"
+            if department is None
+            else "manager"
+            if key.endswith("-manager")
+            else "employee"
+        )
+        for key, _, department in _USERS
+    }
+    if new_users:
+        session.execute(
+            insert(UserRole),
+            [
+                {"user_id": user_id, "role": roles_by_subject[subject]}
+                for user_id, subject in new_users
+            ],
+        )
     session.execute(
         insert(Resource).on_conflict_do_nothing(index_elements=[Resource.slug]),
         [
@@ -82,7 +103,7 @@ def main() -> None:
         Session(local_app_engine("latch_migration"), autobegin=False) as session,
         session.begin(),
     ):
-        seed_catalog(session)
+        seed_catalog(session, issuer=LOCAL_ISSUER)
 
 
 if __name__ == "__main__":

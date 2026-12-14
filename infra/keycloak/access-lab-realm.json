@@ -1,0 +1,255 @@
+{
+  "realm": "access-lab",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "roles": {
+    "realm": [
+      {
+        "name": "employee"
+      },
+      {
+        "name": "manager"
+      },
+      {
+        "name": "security_admin"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "admin-cli",
+      "protocol": "openid-connect",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "access-bff",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_LAB_BFF_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "http://127.0.0.1:58000/auth/callback"
+      ],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "id.token.signed.response.alg": "RS256"
+      },
+      "protocolMappers": [
+        {
+          "name": "Latch human roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "claim.name": "latch_roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "access-mcp",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_LAB_MCP_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "access-worker",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_LAB_WORKER_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "access-expiry",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_LAB_EXPIRY_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "id": "ac914728-766c-51b4-a132-3de7672a5367",
+      "username": "engineering-employee-1",
+      "enabled": true,
+      "firstName": "Avery",
+      "lastName": "Chen",
+      "email": "engineering-employee-1@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "employee"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_ENGINEERING_EMPLOYEE_1_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "71d3cd85-0b88-5252-8ece-073c4ea5801d",
+      "username": "engineering-employee-2",
+      "enabled": true,
+      "firstName": "Jordan",
+      "lastName": "Ortiz",
+      "email": "engineering-employee-2@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "employee"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_ENGINEERING_EMPLOYEE_2_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "54105daa-40b9-56ba-849e-8308cbc4e65b",
+      "username": "engineering-manager",
+      "enabled": true,
+      "firstName": "Morgan",
+      "lastName": "Rivera",
+      "email": "engineering-manager@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "manager"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_ENGINEERING_MANAGER_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "7bbe4dbb-1174-5eea-b19c-e3f02094a53a",
+      "username": "finance-employee-1",
+      "enabled": true,
+      "firstName": "Sam",
+      "lastName": "Patel",
+      "email": "finance-employee-1@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "employee"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_FINANCE_EMPLOYEE_1_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "55c3a40b-4ee0-5e96-b56f-3d8ff4dee668",
+      "username": "finance-employee-2",
+      "enabled": true,
+      "firstName": "Drew",
+      "lastName": "Kim",
+      "email": "finance-employee-2@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "employee"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_FINANCE_EMPLOYEE_2_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "13ca6aed-bfcd-5570-b3a7-b48b911fa854",
+      "username": "finance-manager",
+      "enabled": true,
+      "firstName": "Alex",
+      "lastName": "Brooks",
+      "email": "finance-manager@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "manager"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_FINANCE_MANAGER_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "bd262283-ad20-5193-870a-6cab13574c11",
+      "username": "security-admin",
+      "enabled": true,
+      "firstName": "Taylor",
+      "lastName": "Reed",
+      "email": "security-admin@access-lab.invalid",
+      "emailVerified": true,
+      "realmRoles": [
+        "security_admin"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${KC_LAB_SECURITY_ADMIN_PASSWORD}"
+        }
+      ]
+    }
+  ]
+}

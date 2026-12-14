@@ -62,6 +62,24 @@ class User(Base):
     version: Mapped[int] = mapped_column(server_default=text("1"))
 
 
+class UserRole(Base):
+    __tablename__ = "user_roles"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('employee', 'manager', 'security_admin')",
+            name="ck_user_roles_role",
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            "access_agent.users.id", name="fk_user_roles_user", ondelete="RESTRICT"
+        ),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
 class Resource(Base):
     __tablename__ = "resources"
     __table_args__ = (
