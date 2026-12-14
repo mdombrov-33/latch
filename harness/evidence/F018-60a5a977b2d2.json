@@ -1,0 +1,27 @@
+{
+  "feature": "F018",
+  "run_id": "F018-60a5a977b2d2",
+  "at": "2026-12-14T09:46:26+00:00",
+  "spec_sha256": "27db39259a3295dbec6b59c80dca027a967dc25f38618efcfe0e3edb5163ea7c",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f018_reliability.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 9.926,
+      "log_sha256": "bf7cfef76c98e2d6806e98325eadf32a1d7e152161c148bbcfa77ad5167d01ec"
+    }
+  ],
+  "passing": true
+}

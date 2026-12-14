@@ -461,6 +461,11 @@ class TaskBudget(Base):
         CheckConstraint(
             "jsonb_typeof(per_tool_counts) = 'object'", name="ck_task_budgets_tools"
         ),
+        CheckConstraint(
+            "CASE WHEN jsonb_typeof(recent_reads) = 'array' "
+            "THEN jsonb_array_length(recent_reads) <= 12 ELSE false END",
+            name="ck_task_budgets_recent_reads",
+        ),
     )
 
     task_id: Mapped[UUID] = mapped_column(
@@ -478,6 +483,9 @@ class TaskBudget(Base):
     used_microusd: Mapped[int]
     active_ms: Mapped[int]
     per_tool_counts: Mapped[dict[str, int]] = mapped_column(JSONB)
+    recent_reads: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
     version: Mapped[int]
 
 

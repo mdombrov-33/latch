@@ -80,7 +80,10 @@ def _sessions() -> BrowserSessions:
             },
         )
         engine = create_engine(
-            os.environ["LATCH_BFF_DATABASE_URL"], hide_parameters=True
+            os.environ["LATCH_BFF_DATABASE_URL"],
+            hide_parameters=True,
+            connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
+            pool_timeout=3,
         )
         if engine.dialect.name != "postgresql":
             raise ValueError("Expected the BFF PostgreSQL database")

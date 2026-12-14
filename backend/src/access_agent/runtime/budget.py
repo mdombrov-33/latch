@@ -1,13 +1,17 @@
 """Reserve task execution before dispatch and reconcile provider usage in PostgreSQL."""
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from time import monotonic
 from uuid import UUID
 
+import httpx2
+from pydantic import JsonValue
 from sqlalchemy import Engine, distinct, func, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +20,13 @@ from access_agent.db.transactions import workflow_transaction
 from access_agent.domain.task import TaskState
 from access_agent.identity.sessions import database_now
 from access_agent.runtime.admission import GLOBAL_ACTIVE_LIMIT, lock_admission
+from access_agent.runtime.reliability import (
+    MAX_ATTEMPTS,
+    MCP_WRITE_TIMEOUT,
+    Dependency,
+    reliability,
+    transient,
+)
 
 _LIMITS_VERSION = 1
 _MODEL_CALLS = 12
@@ -24,7 +35,6 @@ _INPUT_TOKENS = 40_000
 _OUTPUT_TOKENS = 5_000
 _COST_MICROUSD = 200_000
 _ACTIVE_MS = 90_000
-_MAX_ATTEMPTS = 3
 _ACTIVE_STATES = {
     TaskState.INTERPRETING,
     TaskState.INVESTIGATING,
@@ -43,10 +53,20 @@ class WorkKind(StrEnum):
 
 
 _TOOL_LIMITS = {WorkKind.SEARCH: 5, WorkKind.INSPECT: 5, WorkKind.GRANT: 1}
+_READ_TOOLS = frozenset({WorkKind.CATALOG, WorkKind.SEARCH, WorkKind.INSPECT})
+_READ_HISTORY = 12
 
 
 class BudgetRejected(ValueError):
     """No current authorization to spend the requested execution budget."""
+
+
+class ReadLoop(BudgetRejected):
+    """A repeated read requires review before continuing."""
+
+
+class UnknownMutationOutcome(RuntimeError):
+    """The exact mutation receipt must be reconciled before progress."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +104,42 @@ class Work:
     attempt: int = 1
     model: str | None = None
     ceiling: Usage = Usage()
+    read_arguments: dict[str, JsonValue] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class DispatchLimit:
     timeout_ms: int
     max_output_tokens: int
+
+
+def _record_read(budget: TaskBudget, task: AccessTask, work: Work) -> None:
+    if work.read_arguments is None:
+        return
+    encoded = json.dumps(
+        [task.state, work.kind, work.read_arguments],
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
+    if len(encoded) > 16_384:
+        raise BudgetRejected("Read arguments exceed the normalized size limit")
+    fingerprint = sha256(encoded).hexdigest()
+    operation = str(work.operation_id)
+    if work.attempt != 1:
+        if {
+            "operation": operation,
+            "fingerprint": fingerprint,
+        } not in budget.recent_reads:
+            raise BudgetRejected("Read retry binding unavailable")
+        return
+    if sum(entry["fingerprint"] == fingerprint for entry in budget.recent_reads) >= 2:
+        reliability.metric(Dependency.MCP, "read_loop")
+        raise ReadLoop("Repeated read requires review")
+    budget.recent_reads = [
+        *budget.recent_reads[-(_READ_HISTORY - 1) :],
+        {"operation": operation, "fingerprint": fingerprint},
+    ]
 
 
 def _milliseconds(elapsed: timedelta) -> int:
@@ -125,6 +175,10 @@ def _check_attempt(db: Session, work: Work, now: datetime) -> None:
         or prior.model != work.model
         or prior.succeeded is True
         or (prior.finished_at is None and prior.expires_at > now)
+        or (
+            work.kind is WorkKind.GRANT
+            and (prior.finished_at is None or prior.finished_at >= prior.expires_at)
+        )
     ):
         raise BudgetRejected("Attempt cannot be dispatched")
 
@@ -182,10 +236,11 @@ class BudgetService:
         if (
             not isinstance(work.kind, WorkKind)
             or type(work.attempt) is not int
-            or not 1 <= work.attempt <= _MAX_ATTEMPTS
+            or not 1 <= work.attempt <= MAX_ATTEMPTS
             or type(work.timeout_ms) is not int
             or work.timeout_ms <= 0
             or not _valid_usage(work.ceiling, Usage(_INPUT_TOKENS, _OUTPUT_TOKENS))
+            or (work.read_arguments is not None and work.kind not in _READ_TOOLS)
         ):
             raise BudgetRejected("Invalid work bounds")
         if work.kind is WorkKind.MODEL:
@@ -231,11 +286,13 @@ class BudgetService:
                     reserved_microusd=0,
                     used_microusd=0,
                     per_tool_counts={},
+                    recent_reads=[],
                 )
             if budget.limits_version != _LIMITS_VERSION:
                 raise BudgetRejected("Task budget version unavailable")
             _check_attempt(db, work, now)
             _check_active_capacity(db, task.id, now)
+            _record_read(budget, task, work)
             timeout_ms = min(
                 work.timeout_ms,
                 (task.deadline_at - now) // timedelta(milliseconds=1),
@@ -309,7 +366,16 @@ class BudgetService:
     async def dispatch[T](
         self, work: Work, call: Callable[[DispatchLimit], Awaitable[tuple[T, Usage]]]
     ) -> T:
-        """Pass the reserved output cap and deadline to an internal dispatch adapter."""
+        """Dispatch model or local work through the task's execution budget."""
+        if work.kind is WorkKind.MODEL:
+            return await self._retry(Dependency.MODEL, work, call)
+        if work.kind is not WorkKind.ACTIVE:
+            raise BudgetRejected("Use the bounded read or write entry point")
+        return await self._dispatch(work, call)
+
+    async def _dispatch[T](
+        self, work: Work, call: Callable[[DispatchLimit], Awaitable[tuple[T, Usage]]]
+    ) -> T:
         started = monotonic()
         limit = await asyncio.to_thread(self.reserve, work)
         remaining = limit.timeout_ms / 1000 - (monotonic() - started)
@@ -317,7 +383,106 @@ class BudgetService:
             raise TimeoutError("Execution reservation expired before dispatch")
         async with asyncio.timeout(remaining):
             permitted = DispatchLimit(int(remaining * 1000), limit.max_output_tokens)
-            result, usage = await call(permitted)
-        if not await asyncio.to_thread(self.settle, work, usage, succeeded=True):
+            try:
+                result, usage = await call(permitted)
+            except (
+                httpx2.HTTPStatusError,
+                httpx2.NetworkError,
+                httpx2.RemoteProtocolError,
+            ) as exc:
+                if work.kind in _READ_TOOLS:
+                    # The client attempt ended, and this read has no model usage to charge.
+                    await asyncio.to_thread(self.settle, work, Usage(), succeeded=False)
+                elif work.kind is WorkKind.MODEL and isinstance(
+                    exc, httpx2.HTTPStatusError
+                ):
+                    # A complete HTTP error ends the attempt, but provider usage is unknown.
+                    await asyncio.to_thread(
+                        self.settle, work, work.ceiling, succeeded=False
+                    )
+                raise
+        try:
+            settled = await asyncio.to_thread(self.settle, work, usage, succeeded=True)
+        except Exception:
+            if work.kind is WorkKind.GRANT:
+                raise UnknownMutationOutcome(
+                    "Mutation settlement unavailable"
+                ) from None
+            raise
+        if not settled:
+            if work.kind is WorkKind.GRANT:
+                raise UnknownMutationOutcome("Mutation settlement unavailable")
             raise BudgetRejected("Dispatch result exceeded its reservation")
         return result
+
+    async def read[T](
+        self,
+        work: Work,
+        arguments: dict[str, JsonValue],
+        call: Callable[[DispatchLimit], Awaitable[tuple[T, Usage]]],
+    ) -> T:
+        """Charge each retry under the same logical read and task deadline."""
+        if work.kind not in _READ_TOOLS:
+            raise BudgetRejected("Expected a read tool")
+        return await self._retry(
+            Dependency.MCP, replace(work, read_arguments=arguments), call
+        )
+
+    async def _retry[T](
+        self,
+        dependency: Dependency,
+        work: Work,
+        call: Callable[[DispatchLimit], Awaitable[tuple[T, Usage]]],
+    ) -> T:
+        async def attempt(remaining: float, number: int) -> T:
+            current = replace(
+                work,
+                attempt=work.attempt + number - 1,
+                timeout_ms=int(remaining * 1000),
+            )
+            return await self._dispatch(current, call)
+
+        return await reliability.run(
+            dependency, attempt, retry=True, timeout=work.timeout_ms / 1000
+        )
+
+    async def write[T](
+        self,
+        work: Work,
+        call: Callable[[UUID, DispatchLimit], Awaitable[tuple[T, Usage]]],
+        lookup: Callable[[UUID, float], Awaitable[T | None]],
+    ) -> T:
+        """Issue one write, then read its authoritative receipt if the reply is lost."""
+        if work.kind is not WorkKind.GRANT or work.attempt != 1:
+            raise BudgetRejected("Expected an initial grant operation")
+        deadline = monotonic() + min(work.timeout_ms / 1000, MCP_WRITE_TIMEOUT)
+
+        async def send(limit: DispatchLimit) -> tuple[T, Usage]:
+            return await call(work.operation_id, limit)
+
+        async def attempt(remaining: float, _number: int) -> T:
+            return await self._dispatch(
+                replace(work, timeout_ms=int(remaining * 1000)), send
+            )
+
+        try:
+            return await reliability.run(
+                Dependency.MCP, attempt, mutation=True, timeout=deadline - monotonic()
+            )
+        except Exception as exc:
+            if not transient(exc) and not isinstance(exc, UnknownMutationOutcome):
+                raise
+        reliability.metric(Dependency.MCP, "unknown_mutation")
+
+        async def reconcile(remaining: float, _number: int) -> T | None:
+            return await lookup(work.operation_id, remaining)
+
+        try:
+            receipt = await reliability.run(
+                Dependency.DATABASE, reconcile, timeout=deadline - monotonic()
+            )
+        except Exception:
+            raise UnknownMutationOutcome("Mutation receipt unavailable") from None
+        if receipt is None:
+            raise UnknownMutationOutcome("Mutation awaits reconciliation")
+        return receipt

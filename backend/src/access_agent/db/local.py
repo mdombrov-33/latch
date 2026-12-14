@@ -57,7 +57,12 @@ def _local_url(role: _AppRole | Literal["latch_dbos"]) -> URL:
 
 
 def local_app_engine(role: _AppRole) -> Engine:
-    return create_engine(_local_url(role), hide_parameters=True, poolclass=NullPool)
+    return create_engine(
+        _local_url(role),
+        hide_parameters=True,
+        poolclass=NullPool,
+        connect_args={"options": "-c statement_timeout=3000"},
+    )
 
 
 def local_dbos_engine() -> Engine:

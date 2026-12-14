@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 from sqlalchemy import insert, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from access_agent.approvals.service import (
@@ -35,6 +36,8 @@ from access_agent.identity.sessions import (
 )
 from access_agent.policy.client import PolicyClient
 from access_agent.policy.contracts import Action, Actor, Approval
+from access_agent.runtime.budget import UnknownMutationOutcome
+from access_agent.runtime.reliability import Dependency, reliability
 from access_agent.tickets.service import (
     TicketConflict,
     current_intent,
@@ -238,7 +241,7 @@ class GrantService:
         )
         return replace(snapshot, policy=policy, reviewer_version=reviewer_version)
 
-    def grant(self, task_id: UUID, expected: int) -> GrantReceipt:
+    def _proof(self, task_id: UUID) -> TaskSession:
         # The worker receives only a task ID and observed READY version. Authority
         # comes from the bound session and persisted intent, not from job payloads.
         with workflow_transaction(self.sessions.engine, write=False) as db:
@@ -246,7 +249,21 @@ class GrantService:
             if task is None or task.session_id is None:
                 raise SessionRejected("Task session unavailable")
             session_id, user_id = task.session_id, task.requester_id
-        proof = self.sessions.check_task_session(session_id, user_id)
+        return self.sessions.check_task_session(session_id, user_id)
+
+    def lookup_receipt(self, task_id: UUID, expected: int) -> GrantReceipt | None:
+        """Check the exact effect key and fingerprint through a read-only transaction."""
+        return self._lookup_receipt(task_id, expected, self._proof(task_id))
+
+    def _lookup_receipt(
+        self, task_id: UUID, expected: int, proof: TaskSession
+    ) -> GrantReceipt | None:
+        with workflow_transaction(self.sessions.engine, write=False) as db:
+            binding, _ = self._binding(db, task_id, expected, proof, lock=False)
+            return _receipt(db, binding)
+
+    def grant(self, task_id: UUID, expected: int) -> GrantReceipt:
+        proof = self._proof(task_id)
         with workflow_transaction(self.sessions.engine, write=False) as db:
             binding, _ = self._binding(db, task_id, expected, proof, lock=False)
             previous = _receipt(db, binding)
@@ -254,6 +271,29 @@ class GrantService:
                 return previous
             snapshot = self._snapshot(db, binding)
         self.policy.require_allow(snapshot.policy, action=_OPERATION)
+        try:
+            return self._commit_grant(task_id, expected, proof, snapshot)
+        except DBAPIError as exc:
+            if not exc.connection_invalidated and getattr(
+                exc.orig, "sqlstate", None
+            ) not in {"08007", "40003"}:
+                raise
+        reliability.metric(Dependency.DATABASE, "unknown_mutation")
+        try:
+            receipt = self._lookup_receipt(task_id, expected, proof)
+        except (DBAPIError, SessionRejected, TicketConflict):
+            raise UnknownMutationOutcome("Grant receipt unavailable") from None
+        if receipt is None:
+            raise UnknownMutationOutcome("Grant awaits reconciliation")
+        return receipt
+
+    def _commit_grant(
+        self,
+        task_id: UUID,
+        expected: int,
+        proof: TaskSession,
+        snapshot: ConfirmedSnapshot,
+    ) -> GrantReceipt:
         with workflow_transaction(self.sessions.engine, write=True) as db:
             binding, deadline = self._binding(db, task_id, expected, proof, lock=True)
             previous = _receipt(db, binding)
@@ -266,7 +306,7 @@ class GrantService:
             )
             # Different tasks can request the same grant. Serialize even when no
             # entitlement row exists yet, then read the latest committed scope.
-            scope = f"latch.entitlement.v1:{user_id}:{intent.resource_id}:{intent.permission}"
+            scope = f"latch.entitlement.v1:{proof.user_id}:{intent.resource_id}:{intent.permission}"
             db.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
                 {"scope": scope},
@@ -274,7 +314,7 @@ class GrantService:
             prior = db.scalar(
                 select(Entitlement)
                 .where(
-                    Entitlement.subject_id == user_id,
+                    Entitlement.subject_id == proof.user_id,
                     Entitlement.resource_id == intent.resource_id,
                     Entitlement.permission == intent.permission,
                     Entitlement.revoked_at.is_(None),

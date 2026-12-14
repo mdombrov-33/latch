@@ -1,7 +1,8 @@
 """Evaluate private OPA decisions and require explicit allow before an effect."""
 
+import asyncio
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -10,6 +11,12 @@ import httpx2
 from pydantic import ValidationError
 
 from access_agent.policy.contracts import Action, Decision, PolicyInput, _Contract
+from access_agent.runtime.reliability import (
+    CircuitOpen,
+    Dependency,
+    Reliability,
+    read_body,
+)
 
 
 class PolicyUnavailable(RuntimeError):
@@ -30,6 +37,9 @@ class PolicyClient:
     origin: str
     version: str
     allow_local_http: bool = False
+    _reliability: Reliability = field(
+        default_factory=Reliability, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         url = urlsplit(self.origin)
@@ -53,10 +63,10 @@ class PolicyClient:
         if snapshot.policy_version != self.version:
             raise PolicyUnavailable("Policy snapshot version mismatch")
 
-        try:
-            with (
-                httpx2.Client(
-                    trust_env=False, follow_redirects=False, timeout=2
+        async def evaluate(timeout: float, _attempt: int) -> Decision:
+            async with (
+                httpx2.AsyncClient(
+                    trust_env=False, follow_redirects=False, timeout=timeout
                 ) as client,
                 client.stream(
                     "POST",
@@ -65,14 +75,14 @@ class PolicyClient:
                     json={"input": snapshot.model_dump(mode="json")},
                 ) as response,
             ):
-                response.raise_for_status()
-                body = bytearray()
-                for chunk in response.iter_bytes(chunk_size=4096):
-                    body.extend(chunk)
-                    if len(body) > 16_384:
-                        raise PolicyUnavailable("Policy response exceeds size limit")
-            decision = _Response.model_validate_json(body).result
-        except (httpx2.HTTPError, ValidationError):
+                body = await read_body(response, 16_384)
+                return _Response.model_validate_json(body).result
+
+        try:
+            decision = asyncio.run(
+                self._reliability.run(Dependency.POLICY, evaluate, retry=True)
+            )
+        except (CircuitOpen, TimeoutError, httpx2.HTTPError, ValueError):
             raise PolicyUnavailable("Policy decision unavailable") from None
         if decision.policy_version != self.version:
             raise PolicyUnavailable("Decision policy version mismatch")

@@ -1,14 +1,14 @@
 """Verify Keycloak ID tokens and resolve current local human authority."""
 
+import asyncio
 import json
 from dataclasses import dataclass
 from hmac import compare_digest
-from http.client import HTTPMessage
-from typing import IO, cast
+from typing import cast
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID
 
+import httpx2
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet, KeySetSerialization
@@ -16,6 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from access_agent.db.models import User, UserRole
+from access_agent.runtime.reliability import (
+    CircuitOpen,
+    Dependency,
+    read_body,
+    reliability,
+)
 
 LOCAL_ISSUER = "http://127.0.0.1:58080/realms/access-lab"
 BFF_CLIENT_ID = "access-bff"
@@ -26,30 +32,24 @@ class InvalidIdentity(ValueError):
     """Identity could not be established from Keycloak and local state."""
 
 
-class _NoRedirects(HTTPRedirectHandler):
-    def redirect_request(
-        self,
-        req: Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: HTTPMessage,
-        newurl: str,
-    ) -> None:
-        return None
-
-
 def _read_object(url: str) -> dict[str, object]:
-    # Provider metadata and keys must come directly from the configured origin.
-    opener = build_opener(ProxyHandler({}), _NoRedirects())
-    with opener.open(url, timeout=5) as response:
-        body = response.read(65_537)
-    if len(body) > 65_536:
-        raise ValueError("OIDC response exceeds size limit")
-    document = json.loads(body)
-    if not isinstance(document, dict):
-        raise ValueError("Expected an OIDC JSON object")
-    return document
+    async def read(timeout: float, _attempt: int) -> dict[str, object]:
+        # Metadata and keys must come directly from the configured origin.
+        async with (
+            httpx2.AsyncClient(
+                trust_env=False, follow_redirects=False, timeout=timeout
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
+            document = json.loads(await read_body(response, 65_536))
+        if not isinstance(document, dict):
+            raise ValueError("Expected an OIDC JSON object")
+        return document
+
+    try:
+        return asyncio.run(reliability.run(Dependency.IDENTITY, read, retry=True))
+    except (CircuitOpen, TimeoutError, httpx2.HTTPError, ValueError):
+        raise InvalidIdentity("OIDC response unavailable") from None
 
 
 def _validated_claims(id_token: str, keys: KeySet, issuer: str) -> dict[str, object]:
