@@ -20,6 +20,13 @@ FROM (VALUES
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = name)
 \gexec
 
+SELECT format('CREATE ROLE %I NOLOGIN', name)
+FROM (VALUES ('latch_audit_append'), ('latch_audit_reader')) AS roles(name)
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = name)
+\gexec
+
+GRANT latch_audit_append, latch_audit_reader TO latch_migration WITH INHERIT FALSE, SET TRUE;
+
 SELECT format('CREATE DATABASE %I OWNER %I ALLOW_CONNECTIONS false', name, owner)
 FROM (VALUES
     ('latch_app_test', 'latch_migration'),

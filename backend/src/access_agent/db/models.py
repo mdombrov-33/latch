@@ -1,10 +1,15 @@
-"""Authoritative application metadata for the initial PostgreSQL schema."""
+"""Authoritative application metadata for the PostgreSQL schema."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
+    DateTime,
     ForeignKey,
+    Index,
+    LargeBinary,
     MetaData,
     Text,
     UniqueConstraint,
@@ -98,3 +103,85 @@ class Resource(Base):
     active: Mapped[bool] = mapped_column(server_default=text("true"))
     version: Mapped[int] = mapped_column(server_default=text("1"))
     synthetic_payload: Mapped[dict[str, str]] = mapped_column(JSONB)
+
+
+class AuditHead(Base):
+    __tablename__ = "audit_head"
+    __table_args__ = (
+        CheckConstraint("seq >= 0", name="ck_audit_head_seq"),
+        CheckConstraint("octet_length(last_hash) = 32", name="ck_audit_head_hash"),
+    )
+
+    ledger_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger)
+    last_hash: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("event_id", name="uq_audit_events_event_id"),
+        CheckConstraint("seq > 0", name="ck_audit_events_seq"),
+        CheckConstraint(
+            "octet_length(previous_hash) = 32 AND octet_length(hash) = 32",
+            name="ck_audit_events_hashes",
+        ),
+        Index("ix_audit_events_actor", "actor_kind", "actor_id"),
+        Index("ix_audit_events_subject", "subject_id"),
+        Index("ix_audit_events_task_seq", "task_id", "seq"),
+        Index("ix_audit_events_action", "action"),
+    )
+
+    ledger_id: Mapped[str] = mapped_column(
+        ForeignKey("access_agent.audit_head.ledger_id", name="fk_audit_events_head"),
+        primary_key=True,
+    )
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_id: Mapped[UUID]
+    canonical_payload: Mapped[str] = mapped_column(Text)
+    previous_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor_kind: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[str] = mapped_column(Text)
+    subject_id: Mapped[UUID | None]
+    task_id: Mapped[UUID | None]
+    action: Mapped[str] = mapped_column(Text)
+
+
+class Outbox(Base):
+    __tablename__ = "outbox"
+    __table_args__ = (
+        CheckConstraint("attempts >= 0", name="ck_outbox_attempts"),
+        CheckConstraint(
+            """
+            jsonb_typeof(payload) = 'object'
+            AND payload - ARRAY['approval_id', 'document_id', 'entitlement_id',
+                'event_id', 'intent_id', 'resource_id', 'task_id', 'user_id',
+                'version_id'] = '{}'::jsonb
+            AND NOT jsonb_path_exists(payload,
+                'strict $.* ? (@.type() != "string" ||
+                    !(@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))')
+            """,
+            name="ck_outbox_payload",
+        ),
+        Index(
+            "ix_outbox_pending",
+            "available_at",
+            postgresql_where=text("delivered_at IS NULL"),
+        ),
+    )
+
+    event_id: Mapped[UUID] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    aggregate_id: Mapped[UUID]
+    payload: Mapped[dict[str, str]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(Text)

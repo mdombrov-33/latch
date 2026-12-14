@@ -1,0 +1,27 @@
+{
+  "feature": "F005",
+  "run_id": "F005-7d82169e444f",
+  "at": "2026-12-14T01:58:40+00:00",
+  "spec_sha256": "6eb2614950d3e48c7bdaad617089786cf8c46d3bbf4be37556dd7282a1ab50c3",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f005_audit.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.65,
+      "log_sha256": "21326f9afa0de598f626c77f483f8c4cc4132aaf3a74ec11b1d929e98e85bbc3"
+    }
+  ],
+  "passing": true
+}
