@@ -1,0 +1,41 @@
+{
+  "feature": "F009",
+  "run_id": "F009-a1165ca3bc2b",
+  "at": "2026-12-14T03:39:10+00:00",
+  "spec_sha256": "1f0f2f963d3cf2dfad43f8b6f30cb6d95050bb864e973dd94afacdb3cb3cbc82",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f009_policy.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 1.201,
+      "log_sha256": "9e6ab3c6054abf0e7b92bcd34f7b6ee42528e1ac7dca0236ab2f8fa33885fced"
+    },
+    {
+      "check": {
+        "cwd": ".",
+        "argv": [
+          "opa",
+          "test",
+          "policies/"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 0.065,
+      "log_sha256": "004864f70e6b8ff3a484df90cc61c74bc5c9d1429a112852a718add82703eb05"
+    }
+  ],
+  "passing": true
+}

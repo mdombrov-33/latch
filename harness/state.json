@@ -43,7 +43,9 @@
       "verified_at": "2026-12-14T03:16:40+00:00"
     },
     "F009": {
-      "status": "pending"
+      "status": "passing",
+      "evidence": "harness/evidence/F009-a1165ca3bc2b.json",
+      "verified_at": "2026-12-14T03:39:10+00:00"
     },
     "F010": {
       "status": "pending"
