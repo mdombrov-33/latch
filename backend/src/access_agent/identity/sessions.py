@@ -14,7 +14,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from access_agent.db.models import BrowserSession, LoginTransaction, User, UserRole
 from access_agent.identity.keycloak import InvalidIdentity
@@ -36,7 +36,7 @@ def _digest(value: str) -> bytes:
     return sha256(value.encode()).digest()
 
 
-def _now(db: Session) -> datetime:
+def database_now(db: Session) -> datetime:
     now: datetime = db.execute(select(func.clock_timestamp())).scalar_one()
     return now
 
@@ -58,6 +58,13 @@ class SessionRejected(ValueError):
 
 class WriteForbidden(ValueError):
     """The request failed the browser write checks."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AuthenticatedSession:
+    session_id: UUID
+    version: int
+    info: "SessionInfo"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -144,7 +151,7 @@ class BrowserSessions:
                     key_id=self.keys.active,
                     nonce=nonce,
                     safe_return_path=_return_path(return_path),
-                    expires_at=_now(db) + LOGIN_AGE,
+                    expires_at=database_now(db) + LOGIN_AGE,
                 )
             )
         return location, handle
@@ -161,7 +168,7 @@ class BrowserSessions:
         ):
             raise SessionRejected("Invalid login")
         with Session(self.engine) as db, db.begin():
-            started = _now(db)
+            started = database_now(db)
             login = db.execute(
                 update(LoginTransaction)
                 .where(
@@ -189,7 +196,7 @@ class BrowserSessions:
             )
             if identity.keycloak_sid is None:
                 raise InvalidIdentity("Provider did not establish a session")
-            now = _now(db)
+            now = database_now(db)
             if _OPAQUE.fullmatch(prior):
                 db.execute(
                     update(BrowserSession)
@@ -229,7 +236,7 @@ class BrowserSessions:
             .where(BrowserSession.token_digest == _digest(handle))
             .with_for_update()
         )
-        now = _now(db)
+        now = database_now(db)
         if (
             row is None
             or row.revoked_at is not None
@@ -279,6 +286,9 @@ class BrowserSessions:
         )
 
     def current(self, handle: str) -> SessionInfo:
+        return self.authenticate(handle).info
+
+    def authenticate(self, handle: str) -> AuthenticatedSession:
         if not _OPAQUE.fullmatch(handle):
             raise SessionRejected("Invalid session")
         with Session(self.engine) as db, db.begin():
@@ -320,7 +330,63 @@ class BrowserSessions:
             row, now = self._locked(db, handle)
             if row.version != check.version or now >= row.access_expires_at:
                 raise ProviderUnavailable("Session changed during online check")
-            return self._info(db, row, handle, now)
+            return AuthenticatedSession(
+                row.id, row.version, self._info(db, row, handle, now)
+            )
+
+    def recheck(
+        self, db: Session, authenticated: AuthenticatedSession
+    ) -> tuple[User, tuple[str, ...], datetime]:
+        """Resolve the same locally live session in the caller's read snapshot."""
+        row = db.get(
+            BrowserSession,
+            authenticated.session_id,
+            options=[
+                load_only(
+                    BrowserSession.revoked_at,
+                    BrowserSession.version,
+                    BrowserSession.idle_expires_at,
+                    BrowserSession.absolute_expires_at,
+                    BrowserSession.access_expires_at,
+                    BrowserSession.user_id,
+                    BrowserSession.keycloak_sub,
+                    BrowserSession.user_version,
+                    raiseload=True,
+                )
+            ],
+        )
+        if (
+            row is None
+            or row.revoked_at is not None
+            or row.version != authenticated.version
+        ):
+            raise SessionRejected("Session changed during authorization")
+        deadline = min(
+            row.idle_expires_at, row.absolute_expires_at, row.access_expires_at
+        )
+        if database_now(db) >= deadline:
+            raise SessionRejected("Session expired during authorization")
+        user, roles = self._identity(db, row)
+        return user, roles, deadline
+
+    def validate_write(
+        self,
+        authenticated: AuthenticatedSession,
+        origins: list[str],
+        csrf_tokens: list[str],
+    ) -> None:
+        self._check_write(origins, csrf_tokens, _digest(authenticated.info.csrf_token))
+
+    def _check_write(
+        self, origins: list[str], csrf_tokens: list[str], expected_digest: bytes
+    ) -> None:
+        if origins != [self.oauth.origin] or len(csrf_tokens) != 1:
+            raise WriteForbidden("Origin and CSRF token required")
+        csrf = csrf_tokens[0]
+        if not re.fullmatch(r"[0-9a-f]{64}", csrf) or not compare_digest(
+            _digest(csrf), expected_digest
+        ):
+            raise WriteForbidden("Invalid CSRF binding")
 
     def _online_check(self, row: BrowserSession) -> _OnlineCheck:
         return _OnlineCheck(
@@ -374,11 +440,7 @@ class BrowserSessions:
             raise WriteForbidden("Origin and CSRF token required")
         with Session(self.engine, expire_on_commit=False) as db, db.begin():
             row, now = self._locked(db, handle)
-            csrf = csrf_tokens[0]
-            if not re.fullmatch(r"[0-9a-f]{64}", csrf) or not compare_digest(
-                _digest(csrf), row.csrf_digest
-            ):
-                raise WriteForbidden("Invalid CSRF binding")
+            self._check_write(origins, csrf_tokens, row.csrf_digest)
             # Delegated authority must resolve this live session at use time.
             row.revoked_at = now
             row.version += 1

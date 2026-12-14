@@ -1,0 +1,27 @@
+{
+  "feature": "F010",
+  "run_id": "F010-c57aea5fc703",
+  "at": "2026-12-14T03:46:59+00:00",
+  "spec_sha256": "461910eafa265407090d7002c04597b2c27f8be15236caa57ab606ec40115ed6",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f010_resources.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 7.679,
+      "log_sha256": "78ff22b46aaadfda9daeeb64d796c49dbac8d1c278ad072918c1cee9c089b6e6"
+    }
+  ],
+  "passing": true
+}

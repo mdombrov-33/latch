@@ -123,6 +123,58 @@ class Resource(Base):
     synthetic_payload: Mapped[dict[str, str]] = mapped_column(JSONB)
 
 
+class Entitlement(Base):
+    __tablename__ = "entitlements"
+    __table_args__ = (
+        UniqueConstraint("intent_id", name="uq_entitlements_intent"),
+        UniqueConstraint("grant_effect_id", name="uq_entitlements_grant_effect"),
+        CheckConstraint(
+            "permission IN ('read', 'use')", name="ck_entitlements_permission"
+        ),
+        CheckConstraint("expires_at > granted_at", name="ck_entitlements_lifetime"),
+        CheckConstraint(
+            "resource_version >= 1 AND version >= 1", name="ck_entitlements_versions"
+        ),
+        Index(
+            "uq_entitlements_open",
+            "subject_id",
+            "resource_id",
+            "permission",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL AND expired_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    subject_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id",
+            name="fk_entitlements_subject",
+            ondelete="RESTRICT",
+        )
+    )
+    resource_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.resources.id",
+            name="fk_entitlements_resource",
+            ondelete="RESTRICT",
+        )
+    )
+    resource_version: Mapped[int]
+    permission: Mapped[str] = mapped_column(Text)
+    intent_id: Mapped[UUID]
+    grant_effect_id: Mapped[UUID]
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_kind: Mapped[str | None] = mapped_column(Text)
+    revoked_by_id: Mapped[UUID | None]
+    version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
 class AuditHead(Base):
     __tablename__ = "audit_head"
     __table_args__ = (

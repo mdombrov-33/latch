@@ -4,10 +4,12 @@ from typing import Literal
 
 from fastapi import FastAPI
 
-from access_agent.identity.routes import router
+from access_agent.identity.routes import router as identity_router
+from access_agent.resources.routes import router as resource_router
 
 app = FastAPI(title="Enterprise Access Agent", debug=False)
-app.include_router(router)
+app.include_router(identity_router)
+app.include_router(resource_router)
 
 
 @app.get("/health/live")

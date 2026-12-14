@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -32,9 +33,15 @@ _USER = "engineering-employee-1"
 
 @pytest.fixture(scope="module")
 def bff() -> Iterator[str]:
+    with serve_bff() as origin:
+        yield origin
+
+
+@contextmanager
+def serve_bff(**settings: str) -> Iterator[str]:
     with Session(local_app_engine("latch_migration")) as db, db.begin():
         seed_catalog(db, issuer=LOCAL_ISSUER)
-    env = {**os.environ, "LATCH_LOCAL_BFF": "1"}
+    env = {**os.environ, "LATCH_LOCAL_BFF": "1", **settings}
     with subprocess.Popen(
         [
             sys.executable,
@@ -70,6 +77,12 @@ def bff() -> Iterator[str]:
 
 @pytest.fixture
 def browser(bff: str) -> Iterator[httpx2.Client]:
+    with browser_client(bff) as client:
+        yield client
+
+
+@contextmanager
+def browser_client(bff: str) -> Iterator[httpx2.Client]:
     # Restrict browser-equivalent loopback cookie handling to the two fixed local origins.
     cookies = CookieJar(policy=DefaultCookiePolicy(secure_protocols=("https", "http")))
     with httpx2.Client(
