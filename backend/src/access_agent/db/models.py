@@ -426,6 +426,110 @@ class AccessTask(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class QuotaWindow(Base):
+    __tablename__ = "quota_windows"
+    __table_args__ = (
+        CheckConstraint(
+            "submissions > 0 AND version >= 1", name="ck_quota_windows_counters"
+        ),
+    )
+
+    subject_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.users.id",
+            name="fk_quota_windows_subject",
+            ondelete="RESTRICT",
+        ),
+        primary_key=True,
+    )
+    window_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True
+    )
+    submissions: Mapped[int]
+    version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class TaskBudget(Base):
+    __tablename__ = "task_budgets"
+    __table_args__ = (
+        CheckConstraint(
+            "version >= 1 AND limits_version >= 1 AND calls >= 0 AND tool_calls >= 0 "
+            "AND input_tokens >= 0 AND output_tokens >= 0 AND active_ms >= 0 "
+            "AND reserved_microusd >= 0 AND used_microusd >= 0",
+            name="ck_task_budgets_counters",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(per_tool_counts) = 'object'", name="ck_task_budgets_tools"
+        ),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.tasks.id", name="fk_task_budgets_task", ondelete="RESTRICT"
+        ),
+        primary_key=True,
+    )
+    limits_version: Mapped[int]
+    calls: Mapped[int]
+    tool_calls: Mapped[int]
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    reserved_microusd: Mapped[int]
+    used_microusd: Mapped[int]
+    active_ms: Mapped[int]
+    per_tool_counts: Mapped[dict[str, int]] = mapped_column(JSONB)
+    version: Mapped[int]
+
+
+class BudgetReservation(Base):
+    __tablename__ = "budget_reservations"
+    __table_args__ = (
+        CheckConstraint(
+            "attempt BETWEEN 1 AND 3 AND input_tokens >= 0 AND output_tokens >= 0 "
+            "AND input_price >= 0 AND output_price >= 0 AND microusd >= 0",
+            name="ck_budget_reservations_bounds",
+        ),
+        CheckConstraint(
+            "expires_at > started_at AND (finished_at IS NULL OR finished_at >= started_at) "
+            "AND (finished_at IS NULL) = (succeeded IS NULL)",
+            name="ck_budget_reservations_lifetime",
+        ),
+        CheckConstraint(
+            "(kind = 'model') = (model IS NOT NULL) AND kind IN "
+            "('model', 'active', 'catalog_lookup', 'search_knowledge', 'inspect_resource', 'grant_access')",
+            name="ck_budget_reservations_kind",
+        ),
+        Index(
+            "ix_budget_reservations_live",
+            "expires_at",
+            "task_id",
+            postgresql_where=text("finished_at IS NULL"),
+        ),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.task_budgets.task_id",
+            name="fk_budget_reservations_budget",
+            ondelete="RESTRICT",
+        ),
+        primary_key=True,
+    )
+    operation_id: Mapped[UUID] = mapped_column(primary_key=True)
+    attempt: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    input_price: Mapped[int] = mapped_column(BigInteger)
+    output_price: Mapped[int] = mapped_column(BigInteger)
+    microusd: Mapped[int]
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    succeeded: Mapped[bool | None]
+
+
 class Intent(Base):
     __tablename__ = "intents"
     __table_args__ = (

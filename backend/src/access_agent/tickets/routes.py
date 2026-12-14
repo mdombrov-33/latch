@@ -20,6 +20,7 @@ from access_agent.identity.sessions import (
     SessionRejected,
     WriteForbidden,
 )
+from access_agent.runtime.admission import RETRY_AFTER_SECONDS, AdmissionLimited
 from access_agent.tickets.contracts import (
     ClarifyTicket,
     ConfirmTicket,
@@ -30,7 +31,6 @@ from access_agent.tickets.contracts import (
     TicketStatus,
 )
 from access_agent.tickets.service import (
-    AdmissionLimited,
     InvalidCursor,
     TicketConflict,
     TicketNotFound,
@@ -78,7 +78,9 @@ class _TicketRoute(APIRoute):
             except TicketConflict:
                 return _ticket_error(409)
             except AdmissionLimited:
-                return _ticket_error(429)
+                response = _ticket_error(429)
+                response.headers["Retry-After"] = str(RETRY_AFTER_SECONDS)
+                return response
             except (
                 InvalidIdentity,
                 ProviderUnavailable,

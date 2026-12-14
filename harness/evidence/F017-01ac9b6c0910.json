@@ -1,0 +1,27 @@
+{
+  "feature": "F017",
+  "run_id": "F017-01ac9b6c0910",
+  "at": "2026-12-14T09:32:17+00:00",
+  "spec_sha256": "5307f0ad201e896572d4b972b34b304cd5463121e4ca23ab70ff240b179c48b2",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f017_budget.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 4.125,
+      "log_sha256": "3a5eefdbbc9cdb4b5d64460227f63bb4ecd9ca163258c61adfc154de24585f46"
+    }
+  ],
+  "passing": true
+}

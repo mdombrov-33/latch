@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, select, text, tuple_
+from sqlalchemy import insert, select, text, tuple_
 from sqlalchemy.orm import Session, load_only
 
 from access_agent.db.audit import AuditEntry, append_audit
@@ -30,6 +30,7 @@ from access_agent.identity.sessions import (
     SessionRejected,
     database_now,
 )
+from access_agent.runtime.admission import TASK_LIFETIME, admit_ticket, lock_admission
 from access_agent.tickets.contracts import (
     ClarificationField,
     ClarifyTicket,
@@ -43,13 +44,6 @@ from access_agent.tickets.contracts import (
     TicketSummary,
 )
 
-_TERMINAL = (
-    TaskState.COMPLETED,
-    TaskState.DENIED,
-    TaskState.CANCELLED,
-    TaskState.FAILED,
-    TaskState.EXPIRED,
-)
 _CANCELLABLE = {
     TaskState.RECEIVED,
     TaskState.NEEDS_CLARIFICATION,
@@ -68,10 +62,6 @@ class TicketNotFound(ValueError):
 
 class TicketConflict(ValueError):
     """The action no longer matches current state or an idempotency key."""
-
-
-class AdmissionLimited(ValueError):
-    """A persisted ticket admission limit is full."""
 
 
 class InvalidCursor(ValueError):
@@ -241,8 +231,7 @@ class TicketService:
     def create(self, session: AuthenticatedSession, body: CreateTicket) -> TicketStatus:
         fingerprint = sha256(body.message.encode()).digest()
         with workflow_transaction(self.sessions.engine, write=True) as db:
-            # Serialize global and per-owner admission across processes before counting.
-            db.execute(text("SELECT pg_advisory_xact_lock(187383154, 1)"))
+            lock_admission(db)
             owner, _, session_deadline = self.sessions.recheck(
                 db, session, for_write=True
             )
@@ -262,29 +251,7 @@ class TicketService:
             now = database_now(db)
             if now >= session_deadline:
                 raise SessionRejected("Session expired during intake")
-            submissions = db.scalar(
-                select(func.count())
-                .select_from(Ticket)
-                .where(
-                    Ticket.requester_id == owner.id,
-                    Ticket.created_at > now - timedelta(hours=1),
-                )
-            )
-            outstanding = (
-                select(func.count())
-                .select_from(AccessTask)
-                .where(AccessTask.state.not_in(_TERMINAL), AccessTask.deadline_at > now)
-            )
-            if (
-                (submissions or 0) >= 10
-                or (
-                    db.scalar(outstanding.where(AccessTask.requester_id == owner.id))
-                    or 0
-                )
-                >= 2
-                or (db.scalar(outstanding) or 0) >= 50
-            ):
-                raise AdmissionLimited
+            admit_ticket(db, owner.id, now)
             ticket = Ticket(
                 id=uuid4(),
                 requester_id=owner.id,
@@ -303,7 +270,7 @@ class TicketService:
                 version=1,
                 created_at=now,
                 updated_at=now,
-                deadline_at=now + timedelta(hours=24),
+                deadline_at=now + TASK_LIFETIME,
             )
             db.add(ticket)
             db.flush()

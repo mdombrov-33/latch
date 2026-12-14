@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import httpx2
 import pytest
 from psycopg import errors
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, text, tuple_, update
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 from test_f005_audit import _snapshot
@@ -22,6 +22,7 @@ from access_agent.db.models import (
     Entitlement,
     Intent,
     Outbox,
+    QuotaWindow,
     Resource,
     Ticket,
 )
@@ -71,6 +72,15 @@ def probe() -> Iterator[TicketProbe]:
             db.execute(delete(Outbox).where(Outbox.aggregate_id.in_(tasks)))
             db.execute(delete(Intent).where(Intent.task_id.in_(tasks)))
             db.execute(delete(AccessTask).where(AccessTask.ticket_id.in_(probe.ids)))
+            db.execute(
+                delete(QuotaWindow).where(
+                    tuple_(QuotaWindow.subject_id, QuotaWindow.window_start).in_(
+                        select(Ticket.requester_id, Ticket.created_at).where(
+                            Ticket.id.in_(probe.ids)
+                        )
+                    )
+                )
+            )
             db.execute(delete(Ticket).where(Ticket.id.in_(probe.ids)))
 
 

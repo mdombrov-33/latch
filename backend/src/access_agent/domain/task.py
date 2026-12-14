@@ -88,6 +88,8 @@ _TRANSITIONS = {
     },
 }
 
+TERMINAL_STATES = frozenset(set(TaskState) - _TRANSITIONS.keys())
+
 EXPIRABLE_STATES = frozenset(
     state for state, targets in _TRANSITIONS.items() if TaskState.EXPIRED in targets
 )
