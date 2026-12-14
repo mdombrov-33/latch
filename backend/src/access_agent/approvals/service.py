@@ -82,7 +82,7 @@ def _subject(db: Session, user: User, roles: tuple[str, ...]) -> Subject:
     )
 
 
-def _lock_subjects(db: Session, *ids: UUID) -> None:
+def lock_subjects(db: Session, *ids: UUID) -> None:
     for user_id in sorted(set(ids)):
         db.execute(
             text("SELECT access_agent.lock_ticket_requester(:id)"), {"id": user_id}
@@ -104,7 +104,7 @@ def _owner(db: Session, user_id: UUID) -> tuple[User, Subject]:
 
 
 @dataclass(frozen=True, slots=True)
-class _Snapshot:
+class ConfirmedSnapshot:
     policy: PolicyInput
     resource_name: str
     justification: str
@@ -114,7 +114,7 @@ class _Snapshot:
     reviewer_version: int | None
     task_deadline: datetime
 
-    def matches(self, current: "_Snapshot") -> bool:
+    def matches(self, current: "ConfirmedSnapshot") -> bool:
         # Recheck time separately at the authorization point; every other input must match.
         policy = self.policy.model_copy(update={"now": current.policy.now})
         return replace(self, policy=policy) == current
@@ -123,7 +123,7 @@ class _Snapshot:
 @dataclass(frozen=True, slots=True)
 class _Pending:
     proposal_id: UUID
-    snapshot: _Snapshot
+    snapshot: ConfirmedSnapshot
     view: ReviewProposal
 
     def matches(self, current: "_Pending") -> bool:
@@ -185,7 +185,7 @@ class ApprovalService:
         self.sessions = sessions
         self.policy = policy
 
-    def _snapshot(
+    def confirmed_snapshot(
         self,
         db: Session,
         task: AccessTask,
@@ -195,7 +195,7 @@ class ApprovalService:
         proposal: Proposal | None = None,
         reviewer: tuple[Subject, int] | None = None,
         lock: bool = False,
-    ) -> _Snapshot:
+    ) -> ConfirmedSnapshot:
         intent = current_intent(db, task)
         if (
             intent is None
@@ -287,7 +287,7 @@ class ApprovalService:
             policy_version=self.policy.version,
             now=now,
         )
-        return _Snapshot(
+        return ConfirmedSnapshot(
             policy,
             candidate.name,
             justification,
@@ -300,14 +300,14 @@ class ApprovalService:
 
     def _investigation(
         self, db: Session, task_id: UUID, expected: int, *, lock: bool
-    ) -> tuple[_Snapshot, AccessTask]:
+    ) -> tuple[ConfirmedSnapshot, AccessTask]:
         owner_id = db.scalar(
             select(AccessTask.requester_id).where(AccessTask.id == task_id)
         )
         if owner_id is None:
             raise ReviewNotFound
         if lock:
-            _lock_subjects(db, owner_id)
+            lock_subjects(db, owner_id)
         owner, subject = _owner(db, owner_id)
         task = db.get(AccessTask, task_id, with_for_update=lock)
         if (
@@ -316,7 +316,43 @@ class ApprovalService:
             or task.version != expected
         ):
             raise TicketConflict
-        return self._snapshot(db, task, owner, subject, lock=lock), task
+        return self.confirmed_snapshot(db, task, owner, subject, lock=lock), task
+
+    def prepare_direct(self, task_id: UUID, expected: int) -> TicketStatus:
+        """Move a confirmed low-risk task to READY after its proposal policy check."""
+        with workflow_transaction(self.sessions.engine, write=False) as db:
+            snapshot, _ = self._investigation(db, task_id, expected, lock=False)
+        self.policy.require_allow(snapshot.policy, action="access.propose")
+        with workflow_transaction(self.sessions.engine, write=True) as db:
+            current, task = self._investigation(db, task_id, expected, lock=True)
+            if not snapshot.matches(current) or current.policy.resource.risk != "low":
+                raise TicketConflict
+            now = database_now(db)
+            if now >= task.deadline_at:
+                raise TicketConflict
+            intent = db.get(Intent, current.intent_id)
+            if intent is None:
+                raise TicketConflict
+            transition_task(task, TaskState.READY, expected, now)
+            event_id = append_audit(
+                db.connection(),
+                AuditEntry(
+                    actor_kind="service",
+                    actor_id="access-agent",
+                    action="policy_evaluated",
+                    target_type="task",
+                    target_id=task.id,
+                    decision_code="allow",
+                    result="succeeded",
+                    correlation_id=uuid4(),
+                    subject_id=task.requester_id,
+                    task_id=task.id,
+                    intent_id=intent.id,
+                    intent_version=intent.version,
+                ),
+            )
+            signal_task(db, task, "access_ready", intent, event_id=event_id)
+            return ticket_status(task)
 
     def request_review(self, task_id: UUID, expected: int) -> TicketStatus:
         """Trusted workflow entry point. Build the proposal from the confirmed intent."""
@@ -395,7 +431,7 @@ class ApprovalService:
             or not _eligible(reviewer, subject, proposal.kind)
         ):
             raise ReviewNotFound
-        snapshot = self._snapshot(
+        snapshot = self.confirmed_snapshot(
             db,
             task,
             owner,
@@ -449,7 +485,7 @@ class ApprovalService:
             )
             if owner_id is None:
                 raise ReviewNotFound
-            _lock_subjects(db, owner_id, session.info.user_id)
+            lock_subjects(db, owner_id, session.info.user_id)
         user, roles, deadline = self.sessions.recheck(db, session, for_write=lock)
         task = db.get(AccessTask, task_id, with_for_update=lock)
         if task is None:

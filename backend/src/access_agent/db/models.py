@@ -167,8 +167,20 @@ class Entitlement(Base):
     )
     resource_version: Mapped[int]
     permission: Mapped[str] = mapped_column(Text)
-    intent_id: Mapped[UUID]
-    grant_effect_id: Mapped[UUID]
+    intent_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.intents.id",
+            name="fk_entitlements_intent",
+            ondelete="RESTRICT",
+        )
+    )
+    grant_effect_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.effects.id",
+            name="fk_entitlements_grant_effect",
+            ondelete="RESTRICT",
+        )
+    )
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -604,3 +616,32 @@ class ApprovalDecision(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class Effect(Base):
+    __tablename__ = "effects"
+    __table_args__ = (
+        UniqueConstraint("key", name="uq_effects_key"),
+        UniqueConstraint("target_id", name="uq_effects_target"),
+        CheckConstraint(
+            "key ~ '^[0-9a-f]{64}$' AND fingerprint ~ '^[0-9a-f]{64}$'",
+            name="ck_effects_digests",
+        ),
+        CheckConstraint(
+            "operation = 'access.grant' AND request_version >= 1",
+            name="ck_effects_operation",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(Text)
+    fingerprint: Mapped[str] = mapped_column(Text)
+    task_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            f"{APP_SCHEMA}.tasks.id", name="fk_effects_task", ondelete="RESTRICT"
+        )
+    )
+    operation: Mapped[str] = mapped_column(Text)
+    request_version: Mapped[int]
+    target_id: Mapped[UUID]
+    committed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

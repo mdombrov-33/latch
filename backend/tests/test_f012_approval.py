@@ -290,7 +290,7 @@ def test_moderate_independence_and_exact_decision(
         db.execute(
             update(ApprovalDecision)
             .where(ApprovalDecision.id == decision.id)
-            .values(consumed_at=decision.decided_at)
+            .values(decision="rejected")
         )
 
 

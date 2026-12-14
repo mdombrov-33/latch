@@ -189,12 +189,15 @@ def signal_task(
     *,
     event_id: UUID | None = None,
     approval_id: UUID | None = None,
+    entitlement_id: UUID | None = None,
 ) -> None:
     payload = {"task_id": str(task.id)}
     if intent is not None:
         payload["intent_id"] = str(intent.id)
     if approval_id is not None:
         payload["approval_id"] = str(approval_id)
+    if entitlement_id is not None:
+        payload["entitlement_id"] = str(entitlement_id)
     # The API role can append outbox work with no read access to the queue.
     db.execute(
         insert(Outbox)

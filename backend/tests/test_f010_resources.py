@@ -18,7 +18,14 @@ from test_f007_sessions import browser as browser
 from test_f009_policy import opa as opa
 
 from access_agent.db.local import local_app_engine
-from access_agent.db.models import Entitlement, Resource
+from access_agent.db.models import (
+    AccessTask,
+    Effect,
+    Entitlement,
+    Intent,
+    Resource,
+    Ticket,
+)
 from access_agent.identity.oauth import LOCAL_ORIGIN
 from access_agent.identity.sessions import database_now
 from access_agent.policy.client import PolicyClient
@@ -110,10 +117,58 @@ def _fixture_grant(
     version_offset: int = 0,
 ) -> Iterator[UUID]:
     resource_id, version = _resource(slug)
-    grant_id = uuid4()
+    grant_id, ticket_id, task_id, intent_id, effect_id = (uuid4() for _ in range(5))
     engine = local_app_engine("latch_migration")
     with Session(engine) as db, db.begin():
         now = database_now(db)
+        db.execute(
+            insert(Ticket).values(
+                id=ticket_id,
+                requester_id=subject,
+                sanitized_input="Synthetic resource test",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.execute(
+            insert(AccessTask).values(
+                id=task_id,
+                ticket_id=ticket_id,
+                requester_id=subject,
+                state="COMPLETED",
+                intent_version=1,
+                created_at=now,
+                updated_at=now,
+                deadline_at=now + timedelta(days=1),
+            )
+        )
+        db.execute(
+            insert(Intent).values(
+                id=intent_id,
+                task_id=task_id,
+                requester_id=subject,
+                version=1,
+                resource_id=resource_id,
+                resource_version=version + version_offset,
+                permission=permission,
+                duration_seconds=int((end - start).total_seconds()),
+                justification="Synthetic resource test",
+                canonical_hash="a" * 64,
+                created_at=now,
+            )
+        )
+        db.execute(
+            insert(Effect).values(
+                id=effect_id,
+                key=effect_id.hex * 2,
+                fingerprint="b" * 64,
+                task_id=task_id,
+                operation="access.grant",
+                request_version=1,
+                target_id=grant_id,
+                committed_at=now + start,
+            )
+        )
         db.add(
             Entitlement(
                 id=grant_id,
@@ -121,8 +176,8 @@ def _fixture_grant(
                 resource_id=resource_id,
                 resource_version=version + version_offset,
                 permission=permission,
-                intent_id=uuid4(),
-                grant_effect_id=uuid4(),
+                intent_id=intent_id,
+                grant_effect_id=effect_id,
                 granted_at=now + start,
                 expires_at=now + end,
             )
@@ -132,6 +187,10 @@ def _fixture_grant(
     finally:
         with engine.begin() as connection:
             connection.execute(delete(Entitlement).where(Entitlement.id == grant_id))
+            connection.execute(delete(Effect).where(Effect.id == effect_id))
+            connection.execute(delete(Intent).where(Intent.id == intent_id))
+            connection.execute(delete(AccessTask).where(AccessTask.id == task_id))
+            connection.execute(delete(Ticket).where(Ticket.id == ticket_id))
 
 
 def _not_found(response: httpx2.Response) -> dict[str, str]:
@@ -311,10 +370,12 @@ def test_policy_unavailable_hides_catalog_and_granted_content(
             relay[1].unavailable = False
 
 
-def test_bff_role_cannot_create_change_or_remove_grants() -> None:
+def test_runtime_cannot_insert_preclosed_grants_change_lifetime_or_remove_grants() -> (
+    None
+):
     engine = local_app_engine("latch_app")
     for statement in (
-        insert(Entitlement).values(id=uuid4()),
+        insert(Entitlement).values(id=uuid4(), expired_at=func.clock_timestamp()),
         update(Entitlement).values(expires_at=func.clock_timestamp()),
         delete(Entitlement),
         text("TRUNCATE access_agent.entitlements"),

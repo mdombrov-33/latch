@@ -67,6 +67,13 @@ class AuthenticatedSession:
     info: "SessionInfo"
 
 
+@dataclass(frozen=True, slots=True)
+class TaskSession:
+    session_id: UUID
+    user_id: UUID
+    version: int
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class SessionKeys:
     active: str
@@ -342,14 +349,43 @@ class BrowserSessions:
         for_write: bool = False,
     ) -> tuple[User, tuple[str, ...], datetime]:
         """Revalidate local authority, locking user then session for mutations."""
+        return self.recheck_task_session(
+            db,
+            TaskSession(
+                authenticated.session_id,
+                authenticated.info.user_id,
+                authenticated.version,
+            ),
+            for_write=for_write,
+        )
+
+    def check_task_session(self, session_id: UUID, user_id: UUID) -> TaskSession:
+        """Prove the bound browser session online without refreshing or extending it."""
+        with Session(self.engine) as db, db.begin():
+            row = db.get(BrowserSession, session_id)
+            if row is None:
+                raise SessionRejected("Task session unavailable")
+            proof = TaskSession(session_id, user_id, row.version)
+            self.recheck_task_session(db, proof)
+            check = self._online_check(row)
+        try:
+            self.oauth.validate_session(check.access, check.subject)
+        except OAuthRejected:
+            raise SessionRejected("Provider session requires a new login") from None
+        return proof
+
+    def recheck_task_session(
+        self, db: Session, proof: TaskSession, *, for_write: bool = False
+    ) -> tuple[User, tuple[str, ...], datetime]:
+        """Lock the local identity and session before applying a checked effect."""
         if for_write:
             db.execute(
                 text("SELECT access_agent.lock_ticket_requester(:id)"),
-                {"id": authenticated.info.user_id},
+                {"id": proof.user_id},
             )
         row = db.get(
             BrowserSession,
-            authenticated.session_id,
+            proof.session_id,
             with_for_update={"read": True} if for_write else None,
             options=[
                 load_only(
@@ -368,8 +404,8 @@ class BrowserSessions:
         if (
             row is None
             or row.revoked_at is not None
-            or row.version != authenticated.version
-            or row.user_id != authenticated.info.user_id
+            or row.version != proof.version
+            or row.user_id != proof.user_id
         ):
             raise SessionRejected("Session changed during authorization")
         deadline = min(

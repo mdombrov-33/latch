@@ -1,0 +1,27 @@
+{
+  "feature": "F013",
+  "run_id": "F013-1540ef30a68d",
+  "at": "2026-12-14T07:50:42+00:00",
+  "spec_sha256": "f032848e509e61a76ad138419c5341e5ead073ad8599233fb439fbd5562b78e6",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f013_grant.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 4.346,
+      "log_sha256": "8fb0b034d7239d33356c47bc16efd3b0945dc8ddff37f9c8338262d6d36fca8a"
+    }
+  ],
+  "passing": true
+}
