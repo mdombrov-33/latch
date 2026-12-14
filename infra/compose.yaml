@@ -9,6 +9,8 @@ services:
         required: false
       - path: ../.local/expiry.env
         required: false
+      - path: ../.local/workflow.env
+        required: false
     ports:
       - "127.0.0.1:55432:5432"
     volumes:

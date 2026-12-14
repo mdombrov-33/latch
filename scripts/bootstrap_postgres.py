@@ -18,6 +18,10 @@ def main() -> None:
         destination.with_name("expiry.env"),
         {"LATCH_EXPIRY_PASSWORD": secrets.token_hex(32)},
     )
+    write_local_env(
+        destination.with_name("workflow.env"),
+        {"LATCH_WORKFLOW_PASSWORD": secrets.token_hex(32)},
+    )
 
 
 def write_local_env(destination: Path, values: dict[str, str]) -> None:

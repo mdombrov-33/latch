@@ -12,16 +12,16 @@ _PASSWORD_KEYS = {
     "latch_app": "LATCH_APP_PASSWORD",
     "latch_migration": "LATCH_MIGRATION_PASSWORD",
     "latch_expiry": "LATCH_EXPIRY_PASSWORD",
+    "latch_workflow": "LATCH_WORKFLOW_PASSWORD",
+    "latch_dbos": "LATCH_DBOS_PASSWORD",
 }
+_ROLE_FILES = {"latch_expiry": "expiry.env", "latch_workflow": "workflow.env"}
+_AppRole = Literal["latch_app", "latch_migration", "latch_expiry", "latch_workflow"]
 
 
-def local_app_engine(
-    role: Literal["latch_app", "latch_migration", "latch_expiry"],
-) -> Engine:
-    credential_file = (
-        _CREDENTIAL_FILE.with_name("expiry.env")
-        if role == "latch_expiry"
-        else _CREDENTIAL_FILE
+def _local_url(role: _AppRole | Literal["latch_dbos"]) -> URL:
+    credential_file = _CREDENTIAL_FILE.with_name(
+        _ROLE_FILES.get(role, _CREDENTIAL_FILE.name)
     )
     if (
         credential_file.is_symlink()
@@ -39,13 +39,13 @@ def local_app_engine(
         raise RuntimeError("Expected a generated local PostgreSQL credential")
 
     # Fixed connection coordinates keep migrations and fixture writes in the disposable cluster.
-    url = URL.create(
+    return URL.create(
         "postgresql+psycopg",
         username=role,
         password=password,
         host="127.0.0.1",
         port=55432,
-        database="latch_app_test",
+        database="latch_dbos_test" if role == "latch_dbos" else "latch_app_test",
         query={
             "hostaddr": "127.0.0.1",
             "connect_timeout": "3",
@@ -54,4 +54,15 @@ def local_app_engine(
             "options": "",
         },
     )
-    return create_engine(url, hide_parameters=True, poolclass=NullPool)
+
+
+def local_app_engine(role: _AppRole) -> Engine:
+    return create_engine(_local_url(role), hide_parameters=True, poolclass=NullPool)
+
+
+def local_dbos_engine() -> Engine:
+    return create_engine(
+        _local_url("latch_dbos"),
+        hide_parameters=True,
+        connect_args={"options": "-c statement_timeout=3000"},
+    )

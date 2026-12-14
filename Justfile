@@ -49,3 +49,6 @@ serve:
 
 expiry:
     cd backend && uv run --locked python -m access_agent.entitlements.expiry
+
+worker:
+    cd backend && uv run --locked python -m access_agent.workflows.worker

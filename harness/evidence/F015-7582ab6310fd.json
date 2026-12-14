@@ -1,0 +1,27 @@
+{
+  "feature": "F015",
+  "run_id": "F015-7582ab6310fd",
+  "at": "2026-12-14T08:39:53+00:00",
+  "spec_sha256": "0cb766f60a140c7ea578708aea0fb8437f267bcb383aa3d4adc66cc9b741c0b0",
+  "git_head_before_commit": null,
+  "results": [
+    {
+      "check": {
+        "cwd": "backend",
+        "argv": [
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "../scripts/pytest_gate.py",
+          "tests/test_f015_dbos.py"
+        ],
+        "timeout": 300
+      },
+      "exit_code": 0,
+      "seconds": 8.768,
+      "log_sha256": "6d8f013f51fd47cf2941b793f04bf696d6d3e279adc31c9769b80a1e8db7bf41"
+    }
+  ],
+  "passing": true
+}
